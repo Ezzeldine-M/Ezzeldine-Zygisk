@@ -17,9 +17,11 @@ stay as they were written.
 *   **The mount filter is structural, not name-based.** The clean namespace now
     removes a mount if, and only if, it is inside the module tree: the mount's
     root starts with `/adb/modules/` or `/data/adb/modules/`, or its mount point
-    is under `/data/adb/modules`. No source string is read and the active root
-    solution is never asked, so the same rule covers Magisk, KernelSU, APatch,
-    FolkPatch and anything that comes after them.
+    is under `/data/adb/modules`, or when it is backed by the same block device
+    as whatever is mounted at `/data/adb/modules` (a loop image holding the
+    modules). No source string is read and the active root solution is never
+    asked, so the same rule covers Magisk, KernelSU, APatch, FolkPatch and
+    anything that comes after them.
 *   **The loader's own mapping is hidden.** `/proc/self/maps` no longer shows
     `libzygisk.so` or the work directory, and an app on the no-modules list arms
     the unloader immediately instead of waiting for the first property read, so

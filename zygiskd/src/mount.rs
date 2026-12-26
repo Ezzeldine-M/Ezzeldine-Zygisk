@@ -160,10 +160,22 @@ impl MountNamespaceManager {
         let mount_infos = Process::myself()?.mountinfo()?;
         let mut unmount_targets: Vec<MountInfo> = Vec::new();
 
+        // A solution that keeps the modules in a loop image mounts that image on
+        // the module tree. Every other mount backed by the same block device is
+        // that image seen at another path, so it goes too. Still structural: a
+        // source is compared with a source, and neither the active root solution
+        // nor the name it gives its overlay is ever consulted.
+        let module_device: Option<String> = mount_infos
+            .iter()
+            .find(|info| info.mount_point.to_str() == Some(MODULE_TREE))
+            .and_then(|info| info.mount_source.clone())
+            .filter(|source| source.starts_with("/dev/block/"));
+
         for info in mount_infos {
             let root = info.root.to_str().unwrap_or("");
             let mount_point = info.mount_point.to_str().unwrap_or("");
-            if is_module_tree_mount(root, mount_point) {
+            let mount_source = info.mount_source.as_deref();
+            if belongs_to_module_tree(root, mount_point, mount_source, module_device.as_deref()) {
                 unmount_targets.push(info);
             }
         }
@@ -192,6 +204,9 @@ impl Default for MountNamespaceManager {
     }
 }
 
+/// The module tree, as the root solution presents it to every process.
+const MODULE_TREE: &str = "/data/adb/modules";
+
 /// Whether a mountinfo entry belongs to the module tree.
 ///
 /// The rule is structural and nothing else: a mount belongs to the module tree
@@ -213,14 +228,37 @@ fn is_module_tree_mount(root: &str, mount_point: &str) -> bool {
     }
 
     const MODULE_ROOTS: [&str; 2] = ["/adb/modules", "/data/adb/modules"];
-    const MODULE_TREE: &str = "/data/adb/modules";
 
     MODULE_ROOTS.iter().any(|base| under(root, *base)) || under(mount_point, MODULE_TREE)
 }
 
+/// The whole rule, including the one case where the module tree is reached
+/// through a block device instead of a path.
+///
+/// `module_tree_device` is the source of whatever is mounted at
+/// `/data/adb/modules`, when that source is a block device (a loop image). A
+/// mount backed by that same device carries module files whatever path it is
+/// mounted on, so it belongs to the tree too. Comparing a source with a source
+/// keeps the rule free of solution names: a solution that names its overlay
+/// anything at all is covered by the same line.
+fn belongs_to_module_tree(
+    root: &str,
+    mount_point: &str,
+    mount_source: Option<&str>,
+    module_tree_device: Option<&str>,
+) -> bool {
+    if is_module_tree_mount(root, mount_point) {
+        return true;
+    }
+    match (mount_source, module_tree_device) {
+        (Some(source), Some(device)) => source == device,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_module_tree_mount;
+    use super::{belongs_to_module_tree, is_module_tree_mount};
 
     /// Magisk: a module file bind-mounted over its target. /data is mounted at
     /// /data, so the source path inside that filesystem is /adb/modules/<id>/...
@@ -251,6 +289,40 @@ mod tests {
     fn strips_the_loop_image_mounted_on_the_module_tree() {
         assert!(is_module_tree_mount("/", "/data/adb/modules"));
         assert!(is_module_tree_mount("/", "/data/adb/modules/ezzzygisk"));
+    }
+
+    /// A solution that keeps the modules in a loop image: the image is mounted on
+    /// the module tree, and every bind mount taken from inside it carries the
+    /// image's block device as its source.
+    #[test]
+    fn strips_mounts_backed_by_the_image_on_the_module_tree() {
+        let device = Some("/dev/block/loop7");
+        assert!(belongs_to_module_tree(
+            "/",
+            "/data/adb/modules",
+            Some("/dev/block/loop7"),
+            device
+        ));
+        assert!(belongs_to_module_tree(
+            "/tricky_store/system/etc/security/keystore",
+            "/system/etc/security/keystore",
+            Some("/dev/block/loop7"),
+            device
+        ));
+        // Another block device is not the module tree.
+        assert!(!belongs_to_module_tree(
+            "/",
+            "/system",
+            Some("/dev/block/dm-5"),
+            device
+        ));
+        // No loop image on the module tree: nothing extra is stripped.
+        assert!(!belongs_to_module_tree(
+            "/",
+            "/system",
+            Some("/dev/block/dm-5"),
+            None
+        ));
     }
 
     /// A layered overlay on a system path whose lower layer is the module tree
