@@ -1,6 +1,6 @@
 {
-  "version": "1.0.2",
-  "versionCode": 10002,
-  "zipUrl": "https://github.com/Ezzeldine-M/Ezzeldine-Zygisk/releases/download/v1.0.2/Ezzeldine-Zygisk-1.0.2-10002-f897f2e-release.zip",
+  "version": "1.0.3",
+  "versionCode": 10003,
+  "zipUrl": "https://github.com/Ezzeldine-M/Ezzeldine-Zygisk/releases/download/v1.0.3/Ezzeldine-Zygisk-1.0.3-10003-dc03d53-release.zip",
   "changelog": "https://raw.githubusercontent.com/Ezzeldine-M/Ezzeldine-Zygisk/master/module/changelog.md"
 }
