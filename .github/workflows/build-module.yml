@@ -1,4 +1,5 @@
 name: Build and publish the module zip
+# Repository: Ezzeldine-M/Ezzeldine-Zygisk (standalone, not a fork).
 
 # Builds the flashable Magisk/KernelSU/APatch module zip for this fork, attaches
 # it to a GitHub release tagged v<version>, and rewrites update.json so the
