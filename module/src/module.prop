@@ -4,4 +4,4 @@ version=${versionName}
 versionCode=${versionCode}
 author=Ezzeldine
 description=🧬 ptrace-powered Zygisk runtime · Root-agnostic · WebUI · FN modules · Hot-plug · Mount isolation
-updateJson=https://raw.githubusercontent.com/Ezzeldine-M/OnyxZygisk/master/update.json
+updateJson=https://raw.githubusercontent.com/Ezzeldine-M/Ezzeldine-Zygisk/master/update.json
