@@ -3,5 +3,5 @@ name=${moduleName}
 version=${versionName}
 versionCode=${versionCode}
 author=Ezzeldine
-description=🧬 ptrace-powered Zygisk runtime · Root-agnostic · WebUI · FN modules · Hot-plug · Mount isolation
+description=🧬 ptrace-powered Zygisk runtime · Root-agnostic · WebUI · FN modules · Zygisk host · Mount isolation
 updateJson=https://raw.githubusercontent.com/Ezzeldine-M/Ezzeldine-Zygisk/master/update.json

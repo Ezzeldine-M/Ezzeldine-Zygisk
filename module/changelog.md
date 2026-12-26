@@ -1,3 +1,9 @@
+## 1.0.3 - Ezzeldine Zygisk
+
+*   **The module description says Zygisk host.** The one user-facing string that
+    still carried the old feature name is in `module.prop`, which the root
+    manager shows in its module list. No code changed.
+
 ## 1.0.2 - Ezzeldine Zygisk
 
 Hiding is now one behaviour instead of three choices, and it can no longer take
