@@ -172,7 +172,7 @@ impl MountNamespaceManager {
             .filter(|source| source.starts_with("/dev/block/"));
 
         for info in mount_infos {
-            let root = info.root.to_str().unwrap_or("");
+            let root = info.root.as_str();
             let mount_point = info.mount_point.to_str().unwrap_or("");
             let mount_source = info.mount_source.as_deref();
             if belongs_to_module_tree(root, mount_point, mount_source, module_device.as_deref()) {
