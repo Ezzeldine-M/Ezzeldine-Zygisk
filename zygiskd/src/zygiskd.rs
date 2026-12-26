@@ -71,7 +71,7 @@ static DAEMON_SOCKET_PATH: OnceLock<String> = OnceLock::new();
 
 /// The main function for the zygiskd daemon.
 pub fn main(tmp_path: Option<&str>) -> Result<()> {
-    info!("Welcome to Ezz Zygisk ({}) !", ZKSU_VERSION);
+    info!("Welcome to Ezzeldine Zygisk ({}) !", ZKSU_VERSION);
 
     initialize_globals(tmp_path)?;
     // Cross-boot circuit breaker: resolve a hot-plug restart guard left over
@@ -125,12 +125,11 @@ fn handle_connection(mut stream: UnixStream, context: Arc<AppContext>) -> Result
         // These actions are lightweight and handled synchronously.
         DaemonSocketAction::CacheMountNamespace => {
             let pid = stream.read_u32()? as i32;
+            // Only the clean namespace is ever needed: hiding is done by
+            // switching a process into it, and nothing switches back out.
             context
                 .mount_manager
                 .save_mount_namespace(pid, MountNamespace::Clean)?;
-            context
-                .mount_manager
-                .save_mount_namespace(pid, MountNamespace::Root)?;
         }
         DaemonSocketAction::PingHeartbeat => {
             let value = constants::ZYGOTE_INJECTED;
@@ -299,29 +298,17 @@ fn staged_update_ready(name: &str) -> bool {
             || dir.join("zygisk/x86.so").exists())
 }
 
-/// Whether the user explicitly opted `name` into using its staged update
-/// early, via the WebUI's per-module switch (`WORKDIR/hotplug/<name>`,
-/// touched/removed exactly like the `disable`/`update`/`remove` flags
-/// elsewhere in this project).
+/// The WebUI's per-module switch: `WORKDIR/disabled/<name>` present means
+/// "stop serving this module to newly forked processes".
 ///
-/// `staged_update_ready` alone only proves the staged copy is *safe* to
-/// read; it says nothing about whether the user *wants* it read before the
-/// root solution's own official boot-time commit. Requiring this opt-in too
-/// turns that automatic behavior into an explicit, per-module confirmation.
-fn hotplug_opted_in(name: &str) -> bool {
+/// This is a serving decision, not a mount decision. The module's files stay
+/// where they are, its boot-time mounts stay in the mount table and its own
+/// processes keep running; only its library stops being handed to processes
+/// started from now on.
+fn user_disabled(name: &str) -> bool {
     Path::new(TMP_PATH.get().unwrap())
-        .join("hotplug")
+        .join("disabled")
         .join(name)
-        .exists()
-}
-
-/// Master switch for the whole hot-plug feature (`WORKDIR/hotplug_off`
-/// present). When off, every per-module opt-in is ignored and staged updates
-/// only take effect through the root solution's own boot-time swap — i.e. a
-/// reboot. Absent by default, so hot-plug is on out of the box.
-fn hotplug_master_enabled() -> bool {
-    !Path::new(TMP_PATH.get().unwrap())
-        .join("hotplug_off")
         .exists()
 }
 
@@ -464,100 +451,43 @@ fn swap_staged_module(name: &str, module_dir: &Path) -> Result<PathBuf> {
     Ok(active_dir)
 }
 
-/// Names and directories of every module eligible for Zygisk injection,
-/// sorted by name. Two sources are merged:
+/// Names and directories of every Zygisk module the daemon should serve to a
+/// newly forked process, sorted by name.
 ///
-/// - `PATH_MODULES_DIR`, the active directory — today's baseline;
-/// - any module with a *complete* staged update in `PATH_MODULES_UPDATE_DIR`
-///   that the user has also explicitly opted into, while the hot-plug master
-///   switch is on (see `staged_update_ready`, `hotplug_master_enabled` and
-///   `hotplug_opted_in`). A staged entry wins over an active one with the
-///   same name (it is the newer version); its disabled state is inherited
-///   from the active entry, mirroring exactly what `ksud`'s / `apd`'s own
-///   boot-time swap does ("if the old module is disabled, the new one starts
-///   disabled too").
+/// A module is served when all of these hold: it lives in the active modules
+/// directory, it ships a Zygisk library for the running ABI, the root solution
+/// has not disabled it (`disable` / `remove`), and the user has not switched it
+/// off in the WebUI (`WORKDIR/disabled/<name>`).
 ///
-/// This is what lets a freshly installed or updated module become
-/// injectable on the very next process fork, instead of waiting for the
-/// boot-time swap the root solution itself performs — once the user
-/// confirms it, via the WebUI's per-module switch.
-///
-/// Hot-plug is inherently Zygisk-only: both sources only accept entries that
-/// carry `zygisk/<arch>.so` for the running ABI.
-///
-/// Sorting keeps the order deterministic across the several independent
-/// re-scans a single process specialize can trigger (`ReadModules`, then
-/// possibly `RequestCompanionSocket`/`GetModuleDir` for the same loader-side
-/// index), the same way FN nodes stay ordered by `scan_fn_nodes`.
+/// This is scanned fresh on every `ReadModules` request instead of once at
+/// startup, which is what makes the per-module switch take effect on the very
+/// next process fork: no daemon restart and no reboot.
 fn eligible_modules(arch: &str) -> Vec<(String, PathBuf)> {
-    // name -> (module_dir, disabled)
-    let mut modules: std::collections::HashMap<String, (PathBuf, bool)> =
-        std::collections::HashMap::new();
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
 
-    if let Ok(dir) = fs::read_dir(constants::PATH_MODULES_DIR) {
-        for entry in dir.flatten() {
-            let name = entry.file_name().into_string().unwrap_or_default();
-            let module_dir = entry.path();
-            if module_dir.join(format!("zygisk/{arch}.so")).exists() {
-                // Once a module was moved into the active directory by our
-                // hot-plug transaction, its per-module switch remains
-                // authoritative.  Turning the switch off must actually stop
-                // serving the library to newly forked processes; merely
-                // removing the preference file while continuing to enumerate
-                // every active module made "unplug" ineffective.
-                let was_hotplugged = activation_marker(&name, "post_fs_data").exists();
-                if was_hotplugged && !hotplug_opted_in(&name) {
-                    continue;
-                }
-                let disabled =
-                    module_dir.join("disable").exists() || module_dir.join("remove").exists();
-                modules.insert(name, (module_dir, disabled));
-            }
-        }
-    } else {
+    let Ok(dir) = fs::read_dir(constants::PATH_MODULES_DIR) else {
         warn!(
             "Failed to read modules directory: {}",
             constants::PATH_MODULES_DIR
         );
-    }
+        return found;
+    };
 
-    // Unplug: a module that was hot-plugged into the active directory stays
-    // served only while its hotplug opt-in flag exists. Removing the flag
-    // (the WebUI switch off) stops injection into newly forked processes —
-    // no restart involved.
-    let unplugged: Vec<String> = modules
-        .iter()
-        .filter(|(name, (_, disabled))| {
-            if *disabled {
-                return false;
-            }
-            let activated = Path::new(TMP_PATH.get().unwrap())
-                .join("hotplug_activated")
-                .join(format!("{name}.post_fs_data"));
-            activated.exists() && !hotplug_opted_in(name)
-        })
-        .map(|(name, _)| name.clone())
-        .collect();
-    for name in unplugged {
-        info!("Hot-plug: module `{}` unplugged, not served", name);
-        if let Some((dir, _)) = modules.get(&name) {
-            modules.insert(name, (dir.clone(), true));
-        }
-    }
-
-    for (name, module_dir) in opted_in_staged_modules() {
+    for entry in dir.flatten() {
+        let name = entry.file_name().into_string().unwrap_or_default();
+        let module_dir = entry.path();
         if !module_dir.join(format!("zygisk/{arch}.so")).exists() {
             continue;
         }
-        let disabled = modules.get(&name).is_some_and(|(_, d)| *d);
-        modules.insert(name, (module_dir, disabled)); // staged wins
+        if module_dir.join("disable").exists() || module_dir.join("remove").exists() {
+            continue;
+        }
+        if user_disabled(&name) {
+            debug!("Module `{}` is switched off in the WebUI, not served", name);
+            continue;
+        }
+        found.push((name, module_dir));
     }
-
-    let mut found: Vec<(String, PathBuf)> = modules
-        .into_iter()
-        .filter(|(_, (_, disabled))| !disabled)
-        .map(|(name, (dir, _))| (name, dir))
-        .collect();
     found.sort_by(|a, b| a.0.cmp(&b.0));
     found
 }
@@ -565,67 +495,24 @@ fn eligible_modules(arch: &str) -> Vec<(String, PathBuf)> {
 /// Scans for eligible modules fresh, and creates memfds for their libraries.
 ///
 /// Called on every `ReadModules` request rather than once at startup, so
-/// installing, enabling or disabling a module takes effect on the very next
-/// process fork instead of requiring the daemon to restart.
-/// `activate` gates the staged-module activation side effect (directory
-/// rename + spawning post-fs-data.sh/service.sh, see `activate_staged_module`
-/// and `run_pending_staged_services`) — pass `false` for a read-only listing.
+/// enabling or disabling a module takes effect on the very next process fork
+/// instead of requiring the daemon to restart.
 ///
-/// This matters at daemon startup specifically: the hot-plug opt-in flag
-/// (`WORKDIR/hotplug/<name>`) is a plain file that survives a reboot, so on
-/// every boot where a module was left opted-in from a previous session, an
-/// unconditional call here would activate it as a side effect of what is
-/// only meant to be a passive startup log snapshot. `main()` passes `false`
-/// for that snapshot; the real per-request path (`handle_read_modules`)
-/// passes `true`.
-///
-/// `activate: true` alone is *not* enough to actually perform the swap,
-/// though: `system_server` goes through this exact same `ReadModules` call
-/// as part of its own specialize (`nativeForkSystemServer_pre` ->
-/// `run_modules_pre`), which on a fresh boot is close to the first
-/// `activate: true` call of the whole boot — so gating only the *caller*
-/// does not move the swap out of that fragile window, only which code path
-/// happens to trigger it. The actual mutation — directory rename and
-/// spawning a shell to run scripts — additionally requires
-/// `system_server_ready()`. Before that, a module is still injected straight
-/// from its staged `.so` (loading via memfd does not care where the source
-/// file lives, unlike running a script/binary as a subprocess, which is
-/// exactly the file-context problem `activate_staged_module` exists to
-/// avoid) — only the disruptive part waits.
+/// `activate` also runs the deferred lifecycle scripts of modules whose staged
+/// update was applied by the explicit "apply staged update" action (see
+/// `run_pending_staged_services`). It never swaps a module by itself: only that
+/// explicit action does, because it is the only path allowed to reboot.
 fn load_modules(activate: bool) -> Result<Vec<Module>> {
     let arch = get_arch()?;
     debug!("Daemon architecture: {arch}");
 
-    // Opportunistic catch-up: schedules any hot-plugged module's service.sh
-    // that missed the live SystemServerStarted event for this daemon
-    // instance (see `system_server_ready`). Cheap no-op once nothing is
-    // pending.
     if activate {
         run_pending_staged_services();
     }
 
     let mut modules = Vec::new();
     for (name, module_dir) in eligible_modules(arch) {
-        // A staged entry needs activation: swap into the active directory and
-        // run its lifecycle scripts once (see `activate_staged_module`).
-        // Deferred until system_server_ready(): see this function's doc
-        // comment for why `activate` alone does not avoid the fragile window.
-        if activate
-            && system_server_ready()
-            && module_dir.starts_with(constants::PATH_MODULES_UPDATE_DIR)
-        {
-            activate_staged_module(&name, &module_dir);
-        }
-        // Activation may have moved the module into the active directory —
-        // resolve the .so from there when it exists, else load it straight
-        // from the staged copy (module_dir) so injection works even before
-        // system_server_ready() allows the real swap.
-        let active_dir = Path::new(constants::PATH_MODULES_DIR).join(&name);
-        let so_path = if active_dir.join(format!("zygisk/{arch}.so")).exists() {
-            active_dir.join(format!("zygisk/{arch}.so"))
-        } else {
-            module_dir.join(format!("zygisk/{arch}.so"))
-        };
+        let so_path = module_dir.join(format!("zygisk/{arch}.so"));
         info!("Loading module `{}`...", name);
         match create_library_fd(&so_path) {
             Ok(lib_fd) => modules.push(Module { name, lib_fd }),
@@ -808,7 +695,7 @@ fn ensure_module_daemon_started(name: &str, module_dir: &Path) {
 /// if *this* daemon process started after that already happened in the
 /// current zygote lifetime, the message has already fired and will not fire
 /// again this boot, so a purely event-driven flag would stay false forever.
-/// That is the common case here — flashing a new Ezz Zygisk build does not
+/// That is the common case here — flashing a new Ezzeldine Zygisk build does not
 /// restart the already-running daemon, only a device reboot does, and this
 /// feature's whole point is working without one.
 ///
@@ -837,161 +724,54 @@ fn system_server_ready() -> bool {
 /// `modules_update/` is not equivalent: lspd (LSPosed) crashes
 /// deterministically with SIGSEGV (pc=sp=0x314, uninitialized stack) when
 /// started from the staged directory, because the file context differs.
-/// So the staged copy is moved into place first (mirroring what ksud/apd
-/// do at boot), then the scripts run from the real location:
+/// Apply a module's staged update now: move the staged copy into the active
+/// directory, run its lifecycle scripts and reboot once so the framework loads
+/// the new version at the next system_server fork.
 ///
-/// - `post-fs-data.sh` runs immediately (marker
-///   `WORKDIR/hotplug_activated/<name>.post_fs_data`);
-/// - `service.sh` waits for system_server (see `system_server_ready`):
-///   immediate when hot-plugging mid-session on an already-booted device,
-///   otherwise caught on the next `load_modules()` call or the
-///   `SystemServerStarted` event, whichever comes first (marker `...service`).
-///
-/// After the swap the module is a normal active module: served from the
-/// active dir, and the root solution's next boot-time swap finds nothing
-/// left in modules_update/.
-fn activate_staged_module(name: &str, module_dir: &Path) {
-    let dir = match swap_staged_module(name, module_dir) {
-        Ok(dir) => dir,
-        Err(e) => {
-            warn!(
-                "Hot-plug: failed to activate staged module \"{}\": {:#}",
-                name, e
-            );
-            return;
-        }
-    };
-
-    let name = name.to_string();
-    info!(
-        "Hot-plug: scheduling lifecycle scripts for swapped module \"{}\"",
-        name
-    );
-    std::thread::spawn(move || {
-        let post = dir.join("post-fs-data.sh");
-        if post.is_file() {
-            run_module_script(&dir, &post);
-        }
-        write_activation_marker(&name, "post_fs_data");
-
-        if system_server_ready() {
-            let service = dir.join("service.sh");
-            if service.is_file() {
-                run_module_script(&dir, &service);
-            }
-            ensure_module_daemon_started(&name, &dir);
-            write_activation_marker(&name, "service");
-            let _ = fs::write(activation_marker(&name, "state"), b"1");
-            let _ = fs::remove_file(activation_marker(&name, "applying"));
-            refresh_controller_info();
-            reboot_device_to_activate(&name, false);
-        } else {
-            // run_pending_staged_services() finishes service + restart later.
-            let _ = fs::remove_file(activation_marker(&name, "applying"));
-        }
-    });
-}
-
-/// Apply the WebUI's current per-module hot-plug preference immediately.
-pub fn apply_hotplug(tmp_path: Option<&str>, name: &str) -> Result<()> {
+/// This is the only path in the daemon that reboots the device, and it exists
+/// only for the WebUI's explicit "apply staged update" action. Enabling or
+/// disabling a module never comes through here.
+pub fn apply_staged_update(tmp_path: Option<&str>, name: &str) -> Result<()> {
     initialize_globals(tmp_path)?;
     if !valid_module_id(name) {
-        bail!("invalid hot-plug module id: {name}");
+        bail!("invalid module id: {name}");
     }
-
-    let enabled = hotplug_opted_in(name);
-    if enabled && !hotplug_master_enabled() {
-        bail!("hot-plug master switch is disabled");
+    if !staged_update_ready(name) {
+        bail!("module {name} has no staged update");
     }
 
     let active_dir = Path::new(constants::PATH_MODULES_DIR).join(name);
-    if enabled && active_dir.join("remove").exists() {
+    if active_dir.join("remove").exists() {
         bail!("module {name} is pending removal");
     }
 
-    // The hot-plug preference and the root manager's `disable` marker are
-    // separate files.  KernelSU safe mode (or a previous manual disable) can
-    // therefore leave the switch visually on while every module scan skips
-    // the library.  An explicit ON request means "make this module active",
-    // so reconcile the real module state before swapping/serving it.  The UI
-    // presents a disabled+opted-in module as unchecked, making this action an
-    // intentional second click rather than silently overriding safe mode.
-    let reenabled = enabled && active_dir.join("disable").exists();
-    if reenabled {
-        fs::remove_file(active_dir.join("disable"))
-            .with_context(|| format!("failed to re-enable module {name}"))?;
-        let _ = fs::remove_file(activation_marker(name, "crash_blocked"));
-        info!(
-            "Hot-plug: removed stale disable marker for module \"{}\"",
-            name
-        );
-    }
-    let mut swapped = false;
-    if enabled && staged_update_ready(name) {
-        let staged_dir = Path::new(constants::PATH_MODULES_UPDATE_DIR).join(name);
-        swap_staged_module(name, &staged_dir)?;
-        swapped = true;
-    }
+    let staged_dir = Path::new(constants::PATH_MODULES_UPDATE_DIR).join(name);
+    swap_staged_module(name, &staged_dir)?;
 
-    if enabled && !active_dir.is_dir() {
-        bail!("module {name} is not installed in the active directory");
+    let post = active_dir.join("post-fs-data.sh");
+    if post.is_file() {
+        run_module_script(&active_dir, &post);
     }
+    write_activation_marker(name, "post_fs_data");
 
-    if swapped {
-        let post = active_dir.join("post-fs-data.sh");
-        if post.is_file() {
-            run_module_script(&active_dir, &post);
-        }
-        write_activation_marker(name, "post_fs_data");
-
-        if !system_server_ready() {
-            let _ = fs::remove_file(activation_marker(name, "applying"));
-            bail!("system_server is not ready; service activation was deferred");
-        }
-        let service = active_dir.join("service.sh");
-        if service.is_file() {
-            run_module_script(&active_dir, &service);
-        }
-        ensure_module_daemon_started(name, &active_dir);
-        write_activation_marker(name, "service");
+    if !system_server_ready() {
         let _ = fs::remove_file(activation_marker(name, "applying"));
+        bail!("system_server is not ready; service activation was deferred");
     }
-
-    // The WebUI writes the preference before invoking this CLI.  Persist it
-    // for status/recovery, but do not use the old value to suppress an
-    // explicit request: the preference may have been changed by the restart
-    // guard or safe mode while this marker still says `1`.  That stale-state
-    // combination made turning the visible switch back on a no-op.  The
-    // per-system_server PID marker in reboot_device_to_activate provides the
-    // correct idempotency for duplicate bridge deliveries.
-    let state_marker = activation_marker(name, "state");
-    let target_state = if enabled { "1" } else { "0" };
-    fs::write(&state_marker, target_state.as_bytes())?;
+    let service = active_dir.join("service.sh");
+    if service.is_file() {
+        run_module_script(&active_dir, &service);
+    }
+    ensure_module_daemon_started(name, &active_dir);
+    write_activation_marker(name, "service");
+    let _ = fs::write(activation_marker(name, "state"), b"1");
+    let _ = fs::remove_file(activation_marker(name, "applying"));
 
     refresh_controller_info();
     if !reboot_device_to_activate(name, true) {
-        bail!("device could not be rebooted to apply the change");
+        bail!("device could not be rebooted to apply the update");
     }
     Ok(())
-}
-
-/// Opted-in staged modules (master switch on, staged copy complete, per-module
-/// opt-in flag present). Shared by the module scan and the script stages.
-fn opted_in_staged_modules() -> Vec<(String, PathBuf)> {
-    let mut out = Vec::new();
-    if !hotplug_master_enabled() {
-        return out;
-    }
-    if let Ok(dir) = fs::read_dir(constants::PATH_MODULES_UPDATE_DIR) {
-        for entry in dir.flatten() {
-            let name = entry.file_name().into_string().unwrap_or_default();
-            if !staged_update_ready(&name) || !hotplug_opted_in(&name) {
-                continue;
-            }
-            out.push((name, entry.path()));
-        }
-    }
-    out
 }
 
 /// Runs the deferred `service.sh` of hot-plugged modules once system_server
@@ -1494,6 +1274,10 @@ fn handle_get_process_flags(stream: &mut UnixStream) -> Result<()> {
     let uid = stream.read_u32()? as i32;
     let mut flags = ProcessFlags::empty();
 
+    // The root manager is decided first and on its own: it is never subject to
+    // the denylist answer, because a denylisted package sharing the manager's
+    // uid must not be able to hide the root solution's own mounts from the
+    // manager. The loader honours PROCESS_IS_MANAGER as an absolute exemption.
     if root_impl::uid_is_manager(uid) {
         flags |= ProcessFlags::PROCESS_IS_MANAGER;
     } else {
@@ -1512,28 +1296,16 @@ fn handle_get_process_flags(stream: &mut UnixStream) -> Result<()> {
         _ => (), // No flag for None, TooOld, or Multiple
     }
 
-    flags |= mount_mode_flag();
-
     trace!("Flags for UID {}: {:?}", uid, flags);
     stream.write_u32(flags.bits())?;
     Ok(())
 }
 
-/// The user-selected mount mode, read fresh from `WORKDIR/mount_mode` (so a
-/// change takes effect on the next app launch, no restart). Values: `setns`,
-/// `global`, or anything else / missing = the default "revert only". Rides
-/// along in the process flags so the loader can apply it per fork.
-fn mount_mode_flag() -> ProcessFlags {
-    let path = Path::new(TMP_PATH.get().unwrap()).join("mount_mode");
-    match fs::read_to_string(path).ok().as_deref().map(str::trim) {
-        Some("setns") => ProcessFlags::MOUNT_MODE_SETNS,
-        Some("global") => ProcessFlags::MOUNT_MODE_GLOBAL,
-        _ => ProcessFlags::empty(), // "revert" (default)
-    }
-}
-
 fn handle_update_mount_namespace(stream: &mut UnixStream, context: &AppContext) -> Result<()> {
-    let namespace_type = MountNamespace::try_from(stream.read_u8()?)?;
+    // The protocol still carries the namespace byte; it is ignored, because the
+    // clean namespace is the only one that exists now.
+    let _requested = stream.read_u8()?;
+    let namespace_type = MountNamespace::Clean;
     if let Some(fd) = context.mount_manager.get_namespace_fd(namespace_type) {
         // Namespace is already cached, send the FD to the client.
         // SUCCESS: Send Status '1', then the FD.

@@ -1,3 +1,38 @@
+## 1.0.2 - Ezzeldine Zygisk
+
+Hiding is now one behaviour instead of three choices, and it can no longer take
+root away from the root manager.
+
+*   **One mount mode.** Namespace switch is the only behaviour: zygote keeps its
+    mounts and only a denylisted app is moved into the cached clean namespace on
+    its first fork. The zygote-unmount path, the second (Root) namespace, the
+    `mount_mode` file and the WebUI setting that chose between them are gone, so
+    nothing can select another mode.
+*   **The root manager is never hidden.** Its identity is resolved once at daemon
+    start, per root solution: on Magisk from the database `requester` entry plus a
+    scan of every user profile for the official, Alpha and Kitsune packages; on
+    APatch/FolkPatch from its package scan plus an optional
+    `/data/adb/ap/manager_package` override. The manager is exempt from hiding
+    regardless of what the denylist says about a package sharing its uid, and a
+    resolution failure is logged as an error instead of being ignored.
+*   **Failing closed.** If the daemon cannot report a process's flags, the loader
+    now hides the mounts from that process instead of exposing them.
+*   **The module switch no longer reboots.** With Zygisk host switched on, each
+    module row carries a switch that writes one flag and takes effect on the next
+    app launch: no daemon call, no lifecycle scripts, no reboot. It stops the
+    module loading into new processes; its files, its boot-time mounts and its own
+    service stay until a reboot, and the row says so.
+*   **Applying a staged update is a separate action.** It is the only path that
+    reboots, and it is labelled as such.
+*   **WebUI, English only.** The Japanese and Simplified Chinese locales, the
+    language picker and its component are gone; a guard test asserts exactly one
+    locale ships.
+*   **Readable failures.** The error toast appends its marker after the message
+    instead of before it, both output streams are shown (a reason on stderr was
+    previously invisible), and every flag write is verified by reading the flag
+    back, so a bridge that reports a false non-zero exit no longer turns a
+    successful change into an error.
+
 ## 1.0 - Ezzeldine Zygisk
 
 First release under this fork's own name, module id and update channel. Based on

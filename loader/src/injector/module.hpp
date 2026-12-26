@@ -148,18 +148,13 @@ enum : uint32_t {
     PROCESS_GRANTED_ROOT = zygisk::StateFlag::PROCESS_GRANTED_ROOT,
     PROCESS_ON_DENYLIST = zygisk::StateFlag::PROCESS_ON_DENYLIST,
 
-    // Mount mode, chosen by the user (WebUI). Kept in sync with the daemon's
-    // ProcessFlags (zygiskd/src/constants.rs). Neither bit = "revert only".
-    MOUNT_MODE_SETNS = (1u << 2),
-    MOUNT_MODE_GLOBAL = (1u << 3),
-
     PROCESS_IS_MANAGER = (1u << 27),
     PROCESS_ROOT_IS_APATCH = (1u << 28),
     PROCESS_ROOT_IS_KSU = (1u << 29),
     PROCESS_ROOT_IS_MAGISK = (1u << 30),
 
-    PRIVATE_MASK = (MOUNT_MODE_SETNS | MOUNT_MODE_GLOBAL | PROCESS_IS_MANAGER |
-                    PROCESS_ROOT_IS_APATCH | PROCESS_ROOT_IS_KSU | PROCESS_ROOT_IS_MAGISK),
+    PRIVATE_MASK = (PROCESS_IS_MANAGER | PROCESS_ROOT_IS_APATCH | PROCESS_ROOT_IS_KSU |
+                    PROCESS_ROOT_IS_MAGISK),
     UNMOUNT_MASK = PROCESS_ON_DENYLIST
 };
 
@@ -251,7 +246,9 @@ enum : uint32_t {
     APP_FORK_AND_SPECIALIZE = (1u << 1),
     APP_SPECIALIZE = (1u << 2),
     SERVER_FORK_AND_SPECIALIZE = (1u << 3),
-    DO_REVERT_UNMOUNT = (1u << 4),
+    /// This process must not see the module mounts: the loader switches it
+    /// into the cached clean mount namespace on its own unshare(CLONE_NEWNS).
+    HIDE_MOUNTS = (1u << 4),
     SKIP_CLOSE_LOG_PIPE = (1u << 5),
 };
 
@@ -332,12 +329,10 @@ struct HookContext {
     bool should_spoof_maps = false;
     bool should_unmap = false;
     bool skip_hooking_unloader = false;
-    bool zygote_unmounted = false;
     jint MODIFIER_NATIVE = 0;
     jmethodID member_getModifiers = nullptr;
     std::vector<lsplt::MapInfo> cached_map_infos = {};
     std::vector<std::tuple<dev_t, ino_t, const char *, void **>> plt_backup;
-    std::vector<mount_info> zygote_traces;
 
     HookContext(void *start_addr, size_t block_size);
 

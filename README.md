@@ -25,7 +25,7 @@ Works out of the box on **APatch**, **KernelSU** (including LKM late-load), and 
 
 ### Zero-reboot workflow
 
-- **Hot-plug** — enable or disable Zygisk modules without rebooting.
+- **Zygisk host** — enable or disable Zygisk modules without rebooting.
 - **FN modules** — declarative, scoped, hot-swappable extension nodes that take effect on the next app launch. [Learn more →](docs/FN.md)
 
 ### Built-in WebUI
@@ -38,8 +38,7 @@ A two-layer DenyList that keeps root invisible to detection-hardened apps:
 
 | Strategy | How it works |
 | :--- | :--- |
-| **Zygote unmount** (primary) | Strips root and module mounts from zygote *before* the app process is specialised. |
-| **Namespace switch** (fallback) | Moves the forked app into a cached, completely clean mount namespace via `setns`. |
+| **Namespace switch** | Zygote keeps its mounts. A denylisted app is moved into a cached, completely clean mount namespace via `setns` on its first fork. The root manager and any app you granted root are never switched, so root keeps working where it has to. |
 
 No traces in `/proc/self/maps`, no leaked mount points, no stale file descriptors.
 

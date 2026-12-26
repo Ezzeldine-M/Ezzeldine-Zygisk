@@ -99,6 +99,11 @@ enum class SocketAction {
 
 enum class MountNamespace { Clean, Root };
 
+/// Returned by GetProcessFlags when the daemon could not be reached or could
+/// not answer. Callers must treat it as "hide the mounts" (fail closed), never
+/// as "no flags".
+constexpr uint32_t PROCESS_FLAGS_UNAVAILABLE = 0xFFFFFFFFu;
+
 void Init(const char* path);
 
 std::string GetTmpPath();

@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
  */
 const assetsDir = fileURLToPath(new URL("../../dist/assets/", import.meta.url));
 
-const DEV_BRIDGE_MARKERS = ["unknown onyxzygisk command", "onyx-dev-fixture"];
+const DEV_BRIDGE_MARKERS = ["unknown ezzzygisk command", "ezz-dev-fixture"];
 
 function readBuiltScripts() {
 	let files;
@@ -72,8 +72,9 @@ describe("release build", () => {
 		for (const marker of [
 			"status_protocol",
 			"@@modules",
-			"hotplug_activated",
-			"mount_mode",
+			"hotplug_off",
+			"disabled/",
+			"apply-staged-update",
 		]) {
 			assert.ok(
 				combined.includes(marker),

@@ -22,7 +22,7 @@ const stringsDir = fileURLToPath(
 );
 const srcDir = fileURLToPath(new URL("../../src/", import.meta.url));
 
-const REFERENCE_LOCALES = ["en", "zh-CN"];
+const REFERENCE_LOCALES = ["en"];
 
 function walk(dir) {
 	const out = [];
@@ -70,23 +70,14 @@ describe("i18n coverage", () => {
 		);
 	});
 
-	test("the reference locales define exactly the same key set", () => {
-		const zh = readLocaleKeys("zh-CN.xml");
-		const onlyEnglish = [...reference.keys()]
-			.filter((key) => !zh.has(key))
-			.sort();
-		const onlyChinese = [...zh.keys()]
-			.filter((key) => !reference.has(key))
-			.sort();
+	test("ships exactly one locale", () => {
+		// The WebUI is English-only by design: a second locale would be a
+		// promise to keep it in step, and this guard catches a stray file that
+		// nobody maintains.
 		assert.deepEqual(
-			onlyEnglish,
-			[],
-			`Missing from zh-CN.xml: ${onlyEnglish.join(", ")}`,
-		);
-		assert.deepEqual(
-			onlyChinese,
-			[],
-			`Missing from en.xml: ${onlyChinese.join(", ")}`,
+			localeFiles.slice().sort(),
+			["en.xml"],
+			`Unexpected locale files: ${localeFiles.join(", ")}`,
 		);
 	});
 

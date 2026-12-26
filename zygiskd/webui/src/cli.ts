@@ -2,7 +2,6 @@ import { type ExecResult, getBridge } from "./bridge";
 import {
 	decodeBase64Utf8,
 	isValidModuleId,
-	type MountMode,
 	parseLogLineCount,
 	parseStatus,
 	type SystemState,
@@ -78,11 +77,9 @@ export const STATUS_SCRIPT = [
 	// stopped. Match all three names.
 	'echo "daemon=$(pidof zygiskd zygiskd64 zygiskd32 >/dev/null 2>&1 && echo 1 || echo 0)"',
 	'echo "workdir=$W"',
-	// Hot-plug master switch: off (WORKDIR/hotplug_off present) means staged
-	// updates only apply at the root solution's own boot-time swap.
+	// Hot-plug master switch: off (WORKDIR/hotplug_off present) means the
+	// Modules tab only lists modules instead of offering a switch per module.
 	'echo "hotplug=$([ -f "$W/hotplug_off" ] && echo 0 || echo 1)"',
-	// Mount mode: revert (default) | setns | global.
-	'echo "mount_mode=$(cat "$W/mount_mode" 2>/dev/null || echo revert)"',
 	'echo "@@monitor"',
 	'cat "$W/module.prop" 2>/dev/null | head -c 600; echo',
 	'echo "@@modules"',
@@ -123,11 +120,10 @@ export const STATUS_SCRIPT = [
 	'    au=$(sed -n "s/^author=//p" "$p" | head -n1)',
 	'    ds=$(sed -n "s/^description=//p" "$p" | head -n1)',
 	'    dis=0; { [ -f "$ad/disable" ] || [ -f "$ad/remove" ]; } && dis=1',
-	'    hp=0; [ -f "$W/hotplug/$id" ] && hp=1',
-	// Was this module hot-plugged into the active directory? Such modules keep
-	// a plug/unplug switch, independent of the pending-update state.
-	'    hg=0; [ -f "$W/hotplug_activated/$id.post_fs_data" ] && hg=1',
-	'    echo "M|$id|$nm|$ver|$au|$zy|$dis|$ds|$pend|$hp|$hg"',
+	// The user's own switch: present means "stop serving this module to newly
+	// forked processes".
+	'    off=0; [ -f "$W/disabled/$id" ] && off=1',
+	'    echo "M|$id|$nm|$ver|$au|$zy|$dis|$ds|$pend|$off"',
 	"  done",
 	'echo "@@fn"',
 	'  fids=""',
@@ -148,6 +144,13 @@ export const STATUS_SCRIPT = [
 	// Make the read-only status script explicitly successful.
 	":",
 ].join("\n");
+
+/** Both streams, in the order a person wants to read them. */
+function detailOf(result: ExecResult): string {
+	return [result.stdout.trim(), result.stderr.trim()]
+		.filter((part) => part !== "")
+		.join("\n");
+}
 
 export class Cli {
 	async readState(): Promise<SystemState> {
@@ -217,34 +220,37 @@ export class Cli {
 	/** Enable/disable an FN node through its `disable` flag file. */
 	async setFnEnabled(id: string, enabled: boolean): Promise<void> {
 		if (!isValidModuleId(id)) throw new Error("invalid FN node id");
-		const flag = `${WORKDIR}/fn/${id}/disable`;
-		await this.#runChecked(
-			enabled ? `rm -f ${shellQuote(flag)}` : `touch ${shellQuote(flag)}`,
-			"update FN node",
+		await this.#setFlag(`${WORKDIR}/fn/${id}`, "disable", !enabled, "update FN node");
+	}
+
+	/**
+	 * Enables or disables a module for processes started from now on.
+	 *
+	 * The daemon re-scans the module directory on every fork, so this takes
+	 * effect on the next app launch: no reboot, no daemon restart. It is a
+	 * serving decision only — the module's files, its boot-time mounts and its
+	 * own processes are untouched.
+	 */
+	async setModuleEnabled(id: string, enabled: boolean): Promise<void> {
+		if (!isValidModuleId(id)) throw new Error("invalid module id");
+		await this.#setFlag(
+			`${WORKDIR}/disabled`,
+			id,
+			!enabled,
+			"update module switch",
 		);
 	}
 
 	/**
-	 * Opt a module with a detected pending update into using it immediately.
-	 * The daemon only overlays a staged update when both this flag and the
-	 * hot-plug master switch are on.
+	 * Applies a module's staged update now: the daemon moves the staged copy
+	 * into the active directory, runs its lifecycle scripts and reboots the
+	 * device once so the framework loads the new version.
+	 *
+	 * This is the only action in the WebUI that reboots, which is why it is a
+	 * separate, explicitly labelled action rather than part of the switch.
 	 */
-	async setModuleHotplug(id: string, enabled: boolean): Promise<void> {
+	async applyStagedUpdate(id: string): Promise<void> {
 		if (!isValidModuleId(id)) throw new Error("invalid module id");
-		const directory = `${WORKDIR}/hotplug`;
-		const flag = `${directory}/${id}`;
-		await this.#runChecked(
-			enabled
-				? `mkdir -p ${shellQuote(directory)} && touch ${shellQuote(flag)}`
-				: `rm -f ${shellQuote(flag)}`,
-			"update hot-plug preference",
-		);
-
-		// Apply immediately through the bundled daemon CLI. It performs the
-		// staged -> active transaction, runs module lifecycle scripts, then
-		// reboots the device once so the module loads at the fresh
-		// system_server fork. Both ABIs are tried, including a staged EzzZygisk
-		// update whose binary may not have moved into the active directory yet.
 		const apply = [
 			'bin=""',
 			"for b in " +
@@ -259,10 +265,10 @@ export class Cli {
 				"; do",
 			'  [ -x "$b" ] && { bin="$b"; break; }',
 			"done",
-			'[ -n "$bin" ] || { echo "EzzZygisk daemon binary not found"; exit 127; }',
-			`"$bin" hotplug ${shellQuote(id)} --workdir ${shellQuote(WORKDIR)}`,
+			'[ -n "$bin" ] || { echo "Ezzeldine Zygisk daemon binary not found"; exit 127; }',
+			`"$bin" apply-staged-update ${shellQuote(id)} --workdir ${shellQuote(WORKDIR)}`,
 		].join("\n");
-		await this.#runChecked(apply, "apply hot-plug module");
+		await this.#runChecked(apply, "apply staged update");
 	}
 
 	/**
@@ -271,35 +277,44 @@ export class Cli {
 	 * swap. Flag file: WORKDIR/hotplug_off, absent = enabled.
 	 */
 	async setHotplugMaster(enabled: boolean): Promise<void> {
-		const flag = `${WORKDIR}/hotplug_off`;
-		await this.#runChecked(
-			enabled ? `rm -f ${shellQuote(flag)}` : `touch ${shellQuote(flag)}`,
-			"update hot-plug setting",
-		);
-	}
-
-	/**
-	 * Mount mode for denylisted apps, applied by the daemon/loader on the next
-	 * app launch (no restart). `revert` is the default — clear the file rather
-	 * than storing it.
-	 */
-	async setMountMode(mode: MountMode): Promise<void> {
-		const flag = `${WORKDIR}/mount_mode`;
-		await this.#runChecked(
-			mode === "revert"
-				? `rm -f ${shellQuote(flag)}`
-				: `printf '%s' ${shellQuote(mode)} > ${shellQuote(flag)}`,
-			"update mount mode",
-		);
+		await this.#setFlag(WORKDIR, "hotplug_off", !enabled, "update hot-plug setting");
 	}
 
 	async #runChecked(command: string, operation: string): Promise<ExecResult> {
 		const result = await this.#exec(command);
 		if (result.errno !== 0) {
-			const detail = (result.stdout || result.stderr).trim();
+			const detail = detailOf(result);
 			throw new Error(detail || `${operation} failed (exit ${result.errno})`);
 		}
 		return result;
+	}
+
+	/**
+	 * Writes or clears a flag file, then proves the change actually landed.
+	 *
+	 * Some host bridges report a non-zero errno for a command that worked (see
+	 * the note on `#exec`), so the bridge's exit code alone must not decide the
+	 * outcome of a state change: the file is read back, and only a flag that
+	 * did not change is reported as a failure.
+	 */
+	async #setFlag(
+		directory: string,
+		name: string,
+		present: boolean,
+		operation: string,
+	): Promise<void> {
+		const flag = `${directory}/${name}`;
+		const write = present
+			? `mkdir -p ${shellQuote(directory)} && : > ${shellQuote(flag)}`
+			: `rm -f ${shellQuote(flag)}`;
+		const probe = `[ -f ${shellQuote(flag)} ] && echo 1 || echo 0`;
+		const result = await this.#exec(`${write}\n${probe}`);
+		const lines = result.stdout.trim().split("\n");
+		const landed = (lines[lines.length - 1] ?? "").trim() === (present ? "1" : "0");
+		if (!landed) {
+			const detail = detailOf(result);
+			throw new Error(detail || `${operation} failed (exit ${result.errno})`);
+		}
 	}
 
 	/**

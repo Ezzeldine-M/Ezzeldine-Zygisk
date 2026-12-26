@@ -1,8 +1,6 @@
-import { MOUNT_MODES, type MountMode } from "../cli_parse";
 import { Card } from "../components/atoms/Card";
 import { Slider } from "../components/atoms/Slider";
 import { ChoiceRow } from "../components/molecules/ChoiceRow";
-import { LanguageRow } from "../components/molecules/LanguageRow";
 import { SectionHeader } from "../components/molecules/SectionHeader";
 import {
 	SettingRow,
@@ -10,7 +8,6 @@ import {
 	SettingRowSwitch,
 } from "../components/molecules/SettingRow";
 import type { SnackbarTone } from "../components/molecules/Snackbar";
-import { i18n } from "../i18n";
 import { MODULE_AUTHORS, MODULE_NAME } from "../module_info";
 import { cli } from "../state/app";
 import { messageOf, type SystemSnapshot } from "../state/system";
@@ -43,20 +40,10 @@ export function SettingsView({
 	onNotify,
 }: SettingsViewProps) {
 	const masterOn = snapshot.state?.keys.hotplug !== "0";
-	const mountMode = snapshot.state?.keys.mount_mode ?? "revert";
 
 	async function toggleMaster(enabled: boolean): Promise<void> {
 		try {
 			await cli.setHotplugMaster(enabled);
-			await onRefresh();
-		} catch (error) {
-			onNotify(messageOf(error), "error");
-		}
-	}
-
-	async function changeMountMode(mode: string): Promise<void> {
-		try {
-			await cli.setMountMode(mode as MountMode);
 			await onRefresh();
 		} catch (error) {
 			onNotify(messageOf(error), "error");
@@ -84,25 +71,6 @@ export function SettingsView({
 								dark: tr("settings_appearance_dark", "Night"),
 								amoled: tr("settings_appearance_amoled", "Night (pure black)"),
 							},
-						}}
-					/>
-				</SettingRowList>
-			</div>
-
-			<SectionHeader>
-				{tr("settings_language_section", "Language")}
-			</SectionHeader>
-			<div className="px-4">
-				<SettingRowList>
-					<LanguageRow
-						controlId="language"
-						value={i18n.preference}
-						current={i18n.lang}
-						languages={i18n.languages}
-						labels={{
-							title: tr("settings_language", "Language"),
-							dialogTitle: tr("settings_language", "Language"),
-							automatic: tr("settings_language_auto", "Follow system"),
 						}}
 					/>
 				</SettingRowList>
@@ -147,7 +115,7 @@ export function SettingsView({
 				<SettingRowList>
 					<SettingRowSwitch
 						controlId="hotplug-master"
-						title={tr("settings_hotplug", "Hot-plug")}
+						title={tr("settings_hotplug", "Zygisk host")}
 						summary={tr(
 							"settings_hotplug_summary",
 							"When off, staged updates wait for a reboot",
@@ -156,29 +124,12 @@ export function SettingsView({
 						onChange={(next) => void toggleMaster(next)}
 					/>
 				</SettingRowList>
-			</div>
-
-			<SectionHeader>
-				{tr("settings_mount_section", "Mount mode")}
-			</SectionHeader>
-			<div className="px-4">
-				<SettingRowList>
-					<ChoiceRow
-						controlId="mount-mode"
-						value={mountMode}
-						onChange={(mode) => void changeMountMode(mode)}
-						choices={MOUNT_MODES}
-						labels={{
-							title: tr("settings_mount_mode", "Mount mode"),
-							dialogTitle: tr("settings_mount_mode", "Mount mode"),
-							options: {
-								revert: tr("settings_mount_mode_revert", "Revert only"),
-								setns: tr("settings_mount_mode_setns", "Namespace switch"),
-								global: tr("settings_mount_mode_global", "Global"),
-							},
-						}}
-					/>
-				</SettingRowList>
+				<p className="px-4 pt-2 text-onx-caption text-onx-muted">
+					{tr(
+						"settings_hotplug_note",
+						"Off: the Modules tab only lists the installed modules. On: every module row gets a switch that stops it loading into processes started from then on, with no reboot.",
+					)}
+				</p>
 			</div>
 
 			<SectionHeader>{tr("settings_about_section", "About")}</SectionHeader>

@@ -5,7 +5,7 @@ import type { Bridge, ExecResult } from "../bridge";
  * how tests/unit/bundle.test.mjs proves this module was dropped from a release
  * build — the same reason the whole file exists.
  */
-const DEV_FIXTURE_ID = "onyx-dev-fixture";
+const DEV_FIXTURE_ID = "ezz-dev-fixture";
 
 const DEV_STATE = [
 	"status_protocol=1",
@@ -17,8 +17,7 @@ const DEV_STATE = [
 	"z32=1",
 	"daemon=1",
 	"hotplug=1",
-	"mount_mode=revert",
-	"workdir=/data/adb/onyxzygisk",
+	"workdir=/data/adb/ezzzygisk",
 	"@@monitor",
 	"\tmonitor: \t tracing",
 	"",
@@ -33,18 +32,18 @@ const DEV_STATE = [
 	"\t\ttricky_store",
 	"",
 	"@@modules",
-	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix Play Integrity attestation|0|0|0",
-	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox on devices with broken TEE|1|0|0",
+	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix Play Integrity attestation|0|0",
+	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox on devices with broken TEE|1|0",
 	"M|" +
 		DEV_FIXTURE_ID +
-		"|Development fixture|v0.0.0|OnyxZygisk|1|1|Canned row served by the development bridge|0|0|1",
+		"|Development fixture|v0.0.0|Ezzeldine Zygisk|1|1|Canned row served by the development bridge|0|0",
 	"@@fn",
 	"F|net_guard|Network Guard|1.0|app|com.bank.*|enabled",
 	"F|prop_shield|Property Shield|2.1|system_server|all|disabled",
 ].join("\n");
 
 const DEV_LOGS = [
-	"I/zygiskd(1234): Welcome to OnyxZygisk",
+	"I/zygiskd(1234): Welcome to Ezzeldine Zygisk",
 	"I/zygisk-core64(1256): zygisk library injected, version v1.0",
 	"I/zygiskd(1234): Daemon listening on cp64.sock",
 	"W/zygisk-sh(1201): Scheduled 2 FN nodes for the next fork",
@@ -74,20 +73,20 @@ export function createDevBridge(): Bridge {
 		host: "dev",
 		isWebui: () => false,
 		exec: (command) => {
-			// Order matters: the status script also mentions "hotplug" and
-			// "mount_mode", so its own protocol marker has to win first.
+			// Order matters: the status script also mentions the flag files, so
+			// its own protocol marker has to win first.
 			if (command.includes("status_protocol")) {
 				return Promise.resolve(reply(DEV_STATE));
 			}
 			if (command.includes("logcat")) return Promise.resolve(reply(DEV_LOGS));
-			if (command.includes("hotplug")) {
-				return Promise.resolve(reply("hotplug applied"));
+			if (command.includes("apply-staged-update")) {
+				return Promise.resolve(reply("staged update applied"));
 			}
-			if (command.includes("mount_mode")) {
-				return Promise.resolve(reply("mount mode updated"));
-			}
-			if (command.includes("disable")) return Promise.resolve(reply(""));
-			return Promise.resolve(reply("unknown onyxzygisk command", 1));
+			// Flag writes end with a read-back probe; answer it consistently with
+			// the write the command performs.
+			if (command.includes("mkdir -p")) return Promise.resolve(reply("1"));
+			if (command.includes("rm -f")) return Promise.resolve(reply("0"));
+			return Promise.resolve(reply("unknown ezzzygisk command", 1));
 		},
 	};
 }

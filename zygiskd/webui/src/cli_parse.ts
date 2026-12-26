@@ -9,7 +9,6 @@ export interface StatusKeys {
 	z32?: string;
 	daemon?: string;
 	hotplug?: string;
-	mount_mode?: string;
 	workdir?: string;
 	[key: string]: string | undefined;
 }
@@ -29,15 +28,11 @@ export interface ModuleInfo {
 	 */
 	pendingUpdate: boolean;
 	/**
-	 * The user opted in to the daemon using the staged version early, ahead of
-	 * that reboot. Only meaningful when `pendingUpdate` is true.
+	 * The user switched this module off in the WebUI: it is not served to
+	 * processes started from now on. Its files, mounts and own processes are
+	 * untouched.
 	 */
-	hotplugEnabled: boolean;
-	/**
-	 * This module was hot-plugged into the active directory. It keeps a
-	 * plug/unplug switch independent of the pending-update state.
-	 */
-	hotplugged: boolean;
+	userDisabled: boolean;
 }
 
 /** An FN node row (`F|id|name|version|trigger|scope|status`). */
@@ -68,10 +63,6 @@ export interface SystemState {
 	modules: ModuleInfo[];
 	fns: FnNodeInfo[];
 }
-
-export type MountMode = "revert" | "setns" | "global";
-
-export const MOUNT_MODES: readonly MountMode[] = ["revert", "setns", "global"];
 
 /** Module ids are directory basenames; anything else is a malformed payload. */
 const MODULE_ID = /^[A-Za-z0-9._-]+$/;
@@ -156,8 +147,7 @@ export function parseStatus(output: string): SystemState {
 				disabled: parts[6] === "1",
 				desc: parts[7] ?? "",
 				pendingUpdate: parts[8] === "1",
-				hotplugEnabled: parts[9] === "1",
-				hotplugged: parts[10] === "1",
+				userDisabled: parts[9] === "1",
 			});
 		} else if (section === "fn" && line.startsWith("F|")) {
 			const parts = line.split("|");

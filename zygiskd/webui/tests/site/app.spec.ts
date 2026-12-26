@@ -109,19 +109,26 @@ test.describe("modules", () => {
 		}
 	});
 
-	test("offers a hot-plug switch only where there is something to plug", async ({
+	test("offers a per-module switch when the master switch is on", async ({
 		page,
 	}) => {
 		await page.goto("/");
 		await gotoPage(page, "Modules");
 		await expect(
-			main(page).getByRole("switch", {
-				name: "Apply the staged update now",
-			}),
+			main(page).getByRole("switch", { name: "Load into new processes" }).first(),
 		).toBeVisible();
-		await expect(
-			main(page).getByRole("switch", { name: "Hot-plugged, unplug again" }),
-		).toBeVisible();
+	});
+
+	test("switching a module off reports what it does and does not touch", async ({
+		page,
+	}) => {
+		await page.goto("/");
+		await gotoPage(page, "Modules");
+		await main(page)
+			.getByRole("switch", { name: "Load into new processes" })
+			.first()
+			.click();
+		await expect(page.getByText(/stops loading into new processes/)).toBeVisible();
 	});
 
 	test("flags a staged update", async ({ page }) => {
@@ -134,10 +141,10 @@ test.describe("modules", () => {
 		await page.goto("/");
 		await gotoPage(page, "Modules");
 		await main(page)
-			.getByRole("switch", { name: "Apply the staged update now" })
+			.getByRole("button", { name: /Apply staged update/ })
 			.click();
 		await expect(
-			page.getByText("Applied. The device will reboot to finish activation."),
+			page.getByText("Applied. The device will reboot to finish loading it."),
 		).toBeVisible();
 	});
 });
@@ -214,31 +221,6 @@ test.describe("settings", () => {
 		const dialog = page.getByRole("dialog");
 		await dialog.getByRole("button", { name: "Night (pure black)" }).click();
 		await expect(page.locator("html")).toHaveAttribute("data-theme", "amoled");
-	});
-
-	test("offers a language picker", async ({ page }) => {
-		await page.goto("/");
-		await gotoPage(page, "Settings");
-		await main(page)
-			.getByRole("button", { name: /^Language/ })
-			.click();
-		const dialog = page.getByRole("dialog");
-		await expect(
-			dialog.getByRole("button", { name: "Follow system" }),
-		).toBeVisible();
-		await expect(dialog.getByRole("button", { name: "日本語" })).toBeVisible();
-	});
-
-	test("offers the mount modes", async ({ page }) => {
-		await page.goto("/");
-		await gotoPage(page, "Settings");
-		await main(page)
-			.getByRole("button", { name: /^Mount mode/ })
-			.click();
-		const dialog = page.getByRole("dialog");
-		for (const mode of ["Revert only", "Namespace switch", "Global"]) {
-			await expect(dialog.getByRole("button", { name: mode })).toBeVisible();
-		}
 	});
 
 	test("exposes the hot-plug master switch", async ({ page }) => {

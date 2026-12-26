@@ -98,7 +98,7 @@ void ZygiskModule::setOption(zygisk::Option opt) {
     if (g_ctx == nullptr) return;
     switch (opt) {
     case zygisk::FORCE_DENYLIST_UNMOUNT:
-        g_ctx->flags |= DO_REVERT_UNMOUNT;
+        g_ctx->flags |= HIDE_MOUNTS;
         break;
     case zygisk::DLCLOSE_MODULE_LIBRARY:
         unload = true;
@@ -427,11 +427,19 @@ void ZygiskContext::app_specialize_pre() {
         }
     }
 
-    if (!skip_zygiskd && info_flags == 0) info_flags = zygiskd::GetProcessFlags(uid);
+    if (!skip_zygiskd && info_flags == 0) {
+        info_flags = zygiskd::GetProcessFlags(uid);
+        if (info_flags == zygiskd::PROCESS_FLAGS_UNAVAILABLE) {
+            // Fail closed: when the daemon cannot say whether this process is
+            // denylisted, hide the module mounts rather than exposing them.
+            LOGE("[%s] process flags unavailable, treating it as denylisted", process);
+            info_flags = PROCESS_ON_DENYLIST;
+        }
+    }
 
     if ((info_flags & UNMOUNT_MASK) == UNMOUNT_MASK) {
         LOGI("[%s] is on the denylist", process);
-        flags |= DO_REVERT_UNMOUNT;
+        flags |= HIDE_MOUNTS;
     }
 
     flags |= APP_SPECIALIZE;
@@ -523,59 +531,14 @@ void ZygiskContext::nativeForkSystemServer_post() {
     fork_post();
 }
 
-bool abort_zygote_unmount(const std::vector<mount_info> &traces, uint32_t info_flags) {
-    if (traces.size() == 0) {
-        LOGV("abort unmounting zygote with an empty trace list");
-        return true;
-    }
-    bool is_magisk = info_flags & PROCESS_ROOT_IS_MAGISK;
-    for (const auto &trace : traces) {
-        if (trace.target.rfind("/product", 0) == 0) {
-            if (trace.target.rfind("/product/bin", 0) == 0) continue;
-            if (!is_magisk && trace.target != "/product") continue;
-            // workaround for zygote resource overlay (JingMatrix/NeoZygisk#26)
-            LOGV("abort unmounting zygote due to prohibited target: [%s]", trace.raw_info.c_str());
-            return true;
-        }
-    }
-    return false;
-}
-
 void ZygiskContext::nativeForkAndSpecialize_pre() {
     process = env->GetStringUTFChars(args.app->nice_name, nullptr);
     LOGV("pre forkAndSpecialize [%s]", process);
     flags |= APP_FORK_AND_SPECIALIZE;
 
-    // Direct zygote unmounting is the "revert only" mount mode only. In the
-    // "namespace switch" and "global" modes the zygote keeps its module mounts
-    // (denylisted apps are handled by setns / not at all — see the unshare
-    // hook), so this whole step is skipped.
-    if (!g_hook->zygote_unmounted && g_hook->zygote_traces.size() == 0) {
-        info_flags = zygiskd::GetProcessFlags(args.app->uid);
-
-        if (!(info_flags & (MOUNT_MODE_SETNS | MOUNT_MODE_GLOBAL))) {
-            g_hook->zygote_traces = check_zygote_traces(info_flags);
-
-            if (!abort_zygote_unmount(g_hook->zygote_traces, info_flags)) {
-                auto removal_predicate = [](const mount_info &trace) {
-                    LOGV("unmounting %s (mnt_id: %u)", trace.target.c_str(), trace.id);
-                    if (umount2(trace.target.c_str(), MNT_DETACH) == 0) {
-                        return true;  // Success: Mark for removal.
-                    } else {
-                        LOGE("failed to unmount %s: %s", trace.target.c_str(), strerror(errno));
-                        return false;  // Failure: Keep this trace in the vector.
-                    }
-                };
-
-                auto new_end = std::remove_if(g_hook->zygote_traces.begin(),
-                                              g_hook->zygote_traces.end(), removal_predicate);
-
-                g_hook->zygote_traces.erase(new_end, g_hook->zygote_traces.end());
-                g_hook->zygote_unmounted = true;
-            }
-        }
-    }
-
+    // Zygote keeps its module mounts for its whole life. Hiding them is the
+    // per-process job of the unshare hook in hook.cpp, so there is nothing to
+    // unmount here.
     fork_pre();
     if (is_child()) {
         app_specialize_pre();

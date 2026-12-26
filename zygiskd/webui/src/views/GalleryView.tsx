@@ -199,7 +199,7 @@ export function GalleryView({
 				<Card className="flex flex-wrap gap-2">
 					<Button
 						variant="secondary"
-						onClick={() => snackbar.show("Hot-plug applied.")}
+						onClick={() => snackbar.show("Zygisk host applied.")}
 					>
 						Show snackbar
 					</Button>

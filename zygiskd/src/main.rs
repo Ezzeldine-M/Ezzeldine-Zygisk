@@ -1,6 +1,6 @@
 // src/main.rs
 
-//! Main entry point for the Ezz Zygisk daemon and its companion processes.
+//! Main entry point for the Ezzeldine Zygisk daemon and its companion processes.
 //!
 //! # Zygiskd Architecture Overview
 //!
@@ -120,15 +120,15 @@ fn start() {
             }
         }
         Some("version") => {
-            println!("Ezz Zygisk daemon {}", ZKSU_VERSION);
+            println!("Ezzeldine Zygisk daemon {}", ZKSU_VERSION);
         }
         Some("root") => {
             root_impl::setup();
             println!("Detected root implementation: {:?}", root_impl::get());
         }
-        Some("hotplug") => {
+        Some("apply-staged-update") => {
             let Some(name) = args.get(2) else {
-                eprintln!("zygiskd: usage: hotplug <module-id> --workdir <path>");
+                eprintln!("zygiskd: usage: apply-staged-update <module-id> --workdir <path>");
                 std::process::exit(2);
             };
             let workdir = args
@@ -138,11 +138,11 @@ fn start() {
                 .map(String::as_str);
             let result = mount::switch_mount_namespace(1).and_then(|_| {
                 root_impl::setup();
-                zygiskd::apply_hotplug(workdir, name)
+                zygiskd::apply_staged_update(workdir, name)
             });
             if let Err(e) = result {
-                error!("Hot-plug apply failed: {:#}", e);
-                eprintln!("zygiskd: hot-plug failed: {e:#}");
+                error!("Staged update apply failed: {:#}", e);
+                eprintln!("zygiskd: staged update failed: {e:#}");
                 std::process::exit(1);
             }
         }

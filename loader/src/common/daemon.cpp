@@ -53,7 +53,7 @@ uint32_t GetProcessFlags(uid_t uid) {
     UniqueFd fd = Connect(1);
     if (fd == -1) {
         PLOGE("GetProcessFlags");
-        return 0;
+        return PROCESS_FLAGS_UNAVAILABLE;
     }
     socket_utils::write_u8(fd, (uint8_t) SocketAction::GetProcessFlags);
     socket_utils::write_u32(fd, uid);

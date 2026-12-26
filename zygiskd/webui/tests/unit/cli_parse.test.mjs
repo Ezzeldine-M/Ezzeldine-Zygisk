@@ -21,8 +21,7 @@ const STATUS_OUTPUT = [
 	"z32=0",
 	"daemon=1",
 	"hotplug=0",
-	"mount_mode=setns",
-	"workdir=/data/adb/onyxzygisk",
+	"workdir=/data/adb/ezzzygisk",
 	"@@monitor",
 	"\tmonitor: \t tracing",
 	"\tzygote64:\t injected",
@@ -30,8 +29,8 @@ const STATUS_OUTPUT = [
 	"\tModules (2):",
 	"\t\tplayintegrityfix",
 	"@@modules",
-	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix attestation|0|0|0",
-	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox|1|0|1",
+	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix attestation|0|0",
+	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox|1|1",
 	"@@fn",
 	"F|net_guard|Network Guard|1.0|app|com.bank.*|enabled",
 ].join("\n");
@@ -42,11 +41,10 @@ describe("parseStatus", () => {
 	test("reads the key=value header", () => {
 		assert.equal(state.keys.status_protocol, "1");
 		assert.equal(state.keys.root, "KernelSU");
-		assert.equal(state.keys.mount_mode, "setns");
-		assert.equal(state.keys.workdir, "/data/adb/onyxzygisk");
+		assert.equal(state.keys.workdir, "/data/adb/ezzzygisk");
 	});
 
-	test("splits module rows into all eleven fields", () => {
+	test("splits module rows into all ten fields", () => {
 		assert.equal(state.modules.length, 2);
 		const [first, second] = state.modules;
 		assert.deepEqual(first, {
@@ -58,12 +56,11 @@ describe("parseStatus", () => {
 			disabled: false,
 			desc: "Fix attestation",
 			pendingUpdate: false,
-			hotplugEnabled: false,
-			hotplugged: false,
+			userDisabled: false,
 		});
-		// The staged-update and hot-plug columns are independent flags.
+		// The staged-update and user-switch columns are independent flags.
 		assert.equal(second.pendingUpdate, true);
-		assert.equal(second.hotplugged, true);
+		assert.equal(second.userDisabled, true);
 	});
 
 	test("reads FN rows", () => {
@@ -180,7 +177,7 @@ describe("parseMonitor", () => {
 	test("drops metadata and stray remnants, keeps live rows and detail lines", () => {
 		const rows = parseMonitor(
 			[
-				"name=OnyxZygisk",
+				"name=Ezzeldine Zygisk",
 				"version=1.0",
 				"=leftover",
 				"\tmonitor: \t tracing",
@@ -224,7 +221,7 @@ describe("isValidModuleId", () => {
 
 describe("shellQuote", () => {
 	test("wraps the value in single quotes", () => {
-		assert.equal(shellQuote("/data/adb/onyxzygisk"), "'/data/adb/onyxzygisk'");
+		assert.equal(shellQuote("/data/adb/ezzzygisk"), "'/data/adb/ezzzygisk'");
 	});
 
 	test("escapes an embedded single quote", () => {

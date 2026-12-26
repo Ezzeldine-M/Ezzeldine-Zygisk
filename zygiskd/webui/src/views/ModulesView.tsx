@@ -20,11 +20,22 @@ export interface ModulesViewProps {
 	onNotify: (message: string, tone: SnackbarTone) => void;
 }
 
-/** A module row owns a hot-plug switch only when there is something to plug:
- * a staged update waiting, or an already hot-plugged module that can be
- * unplugged again. */
-function ownsHotplugSwitch(module: ModuleInfo): boolean {
-	return module.pendingUpdate || module.hotplugged || module.hotplugEnabled;
+/** Whether the module is in effect: neither the root manager nor the user
+ * switched it off. */
+function isActive(module: ModuleInfo): boolean {
+	return !module.disabled && !module.userDisabled;
+}
+
+function summaryOf(module: ModuleInfo): string {
+	const parts = [
+		module.desc,
+		formatVersion(module.version),
+		module.author || tr("modules_unknown_author", "unknown"),
+	];
+	if (module.disabled) {
+		parts.push(tr("modules_root_disabled", "disabled by the root manager"));
+	}
+	return parts.filter((part) => part !== "").join(" · ");
 }
 
 export function ModulesView({
@@ -36,22 +47,44 @@ export function ModulesView({
 	const modules = (snapshot.state?.modules ?? []).filter(
 		(module) => module.zygisk,
 	);
-	const masterOn = snapshot.state?.keys.hotplug !== "0";
+	// The master switch decides whether this tab only reports, or also lets a
+	// module be switched off. It never changes a module by itself.
+	const switchesOn = snapshot.state?.keys.hotplug !== "0";
 
-	async function toggleHotplug(
-		module: ModuleInfo,
-		enabled: boolean,
-	): Promise<void> {
+	async function toggle(module: ModuleInfo, enabled: boolean): Promise<void> {
 		setBusyId(module.id);
 		try {
-			await cli.setModuleHotplug(module.id, enabled);
-			// The daemon CLI safely moves a staged module into the active
-			// directory, finishes its lifecycle scripts, and reboots the device
-			// once so the module loads at the fresh system_server fork.
+			await cli.setModuleEnabled(module.id, enabled);
+			onNotify(
+				enabled
+					? tr(
+							"modules_enabled",
+							'"%s" loads into processes started from now on.',
+							module.name || module.id,
+						)
+					: tr(
+							"modules_disabled",
+							'"%s" stops loading into new processes. Its files, mounts and own service stay until a reboot.',
+							module.name || module.id,
+						),
+				"normal",
+			);
+			await onRefresh();
+		} catch (error) {
+			onNotify(messageOf(error), "error");
+		} finally {
+			setBusyId(null);
+		}
+	}
+
+	async function applyUpdate(module: ModuleInfo): Promise<void> {
+		setBusyId(module.id);
+		try {
+			await cli.applyStagedUpdate(module.id);
 			onNotify(
 				tr(
-					"modules_hotplug_applied",
-					"Applied. The device will reboot to finish activation.",
+					"modules_update_applied",
+					"Applied. The device will reboot to finish loading it.",
 				),
 				"normal",
 			);
@@ -84,65 +117,60 @@ export function ModulesView({
 						{modules.map((module, index) => (
 							<div key={module.id}>
 								{index > 0 ? <SettingRowSeparator /> : null}
-								{ownsHotplugSwitch(module) ? (
+								{switchesOn && !module.disabled ? (
 									<SettingRowSwitch
-										controlId={`hotplug-${module.id}`}
+										controlId={`module-${module.id}`}
 										title={module.name || module.id}
-										summary={
-											(module.desc ? `${module.desc} · ` : "") +
-											formatVersion(module.version) +
-											" · " +
-											(module.author || tr("modules_unknown_author", "unknown"))
-										}
-										controlLabel={
-											module.pendingUpdate
-												? tr(
-														"modules_hotplug_control",
-														"Apply the staged update now",
-													)
-												: tr(
-														"modules_hotplug_toggle",
-														"Hot-plugged, unplug again",
-													)
-										}
-										checked={module.hotplugEnabled && !module.disabled}
-										disabled={busyId === module.id || !masterOn}
-										onChange={(next) => void toggleHotplug(module, next)}
+										summary={summaryOf(module)}
+										controlLabel={tr(
+											"modules_switch",
+											"Load into new processes",
+										)}
+										checked={!module.userDisabled}
+										disabled={busyId === module.id}
+										onChange={(next) => void toggle(module, next)}
 									/>
 								) : (
 									<SettingRow
 										title={module.name || module.id}
-										summary={
-											(module.desc ? `${module.desc} · ` : "") +
-											formatVersion(module.version) +
-											" · " +
-											(module.author || tr("modules_unknown_author", "unknown"))
-										}
+										summary={summaryOf(module)}
 										trailing={
-											<Badge variant={module.disabled ? "outline" : "solid"}>
-												{module.disabled
-													? tr("common_disabled", "Disabled")
-													: tr("common_enabled", "Enabled")}
+											<Badge variant={isActive(module) ? "solid" : "outline"}>
+												{isActive(module)
+													? tr("common_enabled", "Enabled")
+													: tr("common_disabled", "Disabled")}
 											</Badge>
 										}
 									/>
 								)}
 								{module.pendingUpdate ? (
-									<div className="px-4 pb-3">
-										<Badge>
-											{tr("modules_pending_update", "Update staged")}
-										</Badge>
-									</div>
+									<SettingRow
+										title={tr(
+											"modules_update_action",
+											"Apply staged update",
+										)}
+										summary={tr(
+											"modules_update_note",
+											"Reboots the device once to load the new version.",
+										)}
+										disabled={busyId === module.id}
+										onPress={() => void applyUpdate(module)}
+										trailing={
+											<Badge>
+												{tr("modules_pending_update", "Update staged")}
+											</Badge>
+										}
+									/>
 								) : null}
 							</div>
 						))}
 					</SettingRowList>
 				)}
-				{!masterOn && modules.length > 0 ? (
+				{switchesOn && modules.length > 0 ? (
 					<p className="px-4 pt-2 text-onx-caption text-onx-muted">
 						{tr(
-							"modules_master_off",
-							"Hot-plug is off, so staged updates wait for a reboot.",
+							"modules_switch_note",
+							"A switch takes effect on the next app launch. It does not touch the module's files, its boot-time mounts or its own running service.",
 						)}
 					</p>
 				) : null}

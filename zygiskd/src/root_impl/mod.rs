@@ -78,6 +78,15 @@ pub fn setup() {
     ROOT_IMPL
         .set(detect_root())
         .expect("setup() should only be called once");
+
+    // Resolve the manager identity once, at startup: it decides whether the
+    // root manager itself is exempt from mount hiding, so it must be settled
+    // before the first app launch and its failure must be visible in the log.
+    match get() {
+        RootImpl::Magisk => magisk::init_manager_uids(),
+        RootImpl::APatch => apatch::init_manager_uids(),
+        _ => (),
+    }
 }
 
 /// Returns a reference to the detected root implementation.
