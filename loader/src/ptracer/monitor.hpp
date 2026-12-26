@@ -1,7 +1,11 @@
 #pragma once
 
+#include <sys/socket.h>
+#include <sys/types.h>
+
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "event_loop.hpp"
@@ -120,7 +124,16 @@ public:
     void notify_init_detached();
 
     // Public Accessors for owned components
-    ZygoteAbiManager &get_abi_manager();
+    //
+    // One monitor process serves every ABI the install carries. A 64-bit
+    // monitor ptraces init once and can hand off both the 64-bit and the
+    // 32-bit zygote, so the device needs one monitor, not one per ABI. A
+    // second monitor process could not exist anyway: only one tracer can
+    // PTRACE_SEIZE init.
+    ZygoteAbiManager *manager_for_program(std::string_view program);
+    ZygoteAbiManager *manager_for_daemon(pid_t pid);
+    ZygoteAbiManager *sole_supported_manager();
+    int enabled_manager_count() const;
     TracingState get_tracing_state() const;
 
 private:
@@ -133,6 +146,11 @@ private:
         ~SocketHandler() override;
 
     private:
+        // recvmsg with the sender's credentials. Both ABI daemons talk to this
+        // one socket, so the message alone cannot say which zygote it is about;
+        // the pid of the daemon that sent it can.
+        ssize_t recv_msg(void *buf, size_t len, int flags, struct ucred *cred);
+
         struct [[gnu::packed]] MsgHead {
             Command cmd;
             int length;
@@ -168,13 +186,15 @@ private:
     };
 
     void set_tracing_state(TracingState state);
-    void write_abi_status_section(std::string &status_text, const Status &daemon_status);
+    void write_abi_status_section(std::string &status_text, ZygoteAbiManager &manager);
 
     // Owned Components (Declaration order must match initializer list)
     EventLoop event_loop_;
     SocketHandler socket_handler_;
     SigChldHandler ptrace_handler_;
-    ZygoteAbiManager zygote_;
+    ZygoteAbiManager zygote64_;
+    ZygoteAbiManager zygote32_;
+    ZygoteAbiManager *managers_[2];
 
     // Private State
     TracingState tracing_state_;

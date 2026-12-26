@@ -156,6 +156,15 @@ elif [ "$ARCH" = "x64" ]; then
   extract "$ZIPFILE" 'lib/x86_64/libzygisk.so' "$MODPATH/lib64" true
   extract "$ZIPFILE" 'lib/x86_64/libzygisk_ptrace.so' "$MODPATH/bin" true
   mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace64"
+  # A 64-bit device still runs a 32-bit zygote (pid "zygote") whenever it has
+  # 32-bit apps, so the 32-bit runtime ships too and the single monitor serves
+  # both ABIs. Without it the WebUI can only report Zygote 32-bit as absent.
+  ui_print "- Extracting x86 32-bit runtime"
+  extract "$ZIPFILE" 'bin/x86/zygiskd' "$MODPATH/bin" true
+  mv "$MODPATH/bin/zygiskd" "$MODPATH/bin/zygiskd32"
+  extract "$ZIPFILE" 'lib/x86/libzygisk.so' "$MODPATH/lib" true
+  extract "$ZIPFILE" 'lib/x86/libzygisk_ptrace.so' "$MODPATH/bin" true
+  mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace32"
 elif [ "$ARCH" = "arm" ]; then
   ui_print "- Extracting arm libraries"
   extract "$ZIPFILE" 'bin/armeabi-v7a/zygiskd' "$MODPATH/bin" true
@@ -170,6 +179,15 @@ elif [ "$ARCH" = "arm64" ]; then
   extract "$ZIPFILE" 'lib/arm64-v8a/libzygisk.so' "$MODPATH/lib64" true
   extract "$ZIPFILE" 'lib/arm64-v8a/libzygisk_ptrace.so' "$MODPATH/bin" true
   mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace64"
+  # A 64-bit device still runs a 32-bit zygote (pid "zygote") whenever it has
+  # 32-bit apps, so the 32-bit runtime ships too and the single monitor serves
+  # both ABIs. Without it the WebUI can only report Zygote 32-bit as absent.
+  ui_print "- Extracting arm 32-bit runtime"
+  extract "$ZIPFILE" 'bin/armeabi-v7a/zygiskd' "$MODPATH/bin" true
+  mv "$MODPATH/bin/zygiskd" "$MODPATH/bin/zygiskd32"
+  extract "$ZIPFILE" 'lib/armeabi-v7a/libzygisk.so' "$MODPATH/lib" true
+  extract "$ZIPFILE" 'lib/armeabi-v7a/libzygisk_ptrace.so' "$MODPATH/bin" true
+  mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace32"
 fi
 
 ui_print "- Setting permissions"

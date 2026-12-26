@@ -47,6 +47,19 @@ stay as they were written.
 *   **The WebUI says when it is standing down.** When the built-in Zygisk is on,
     a banner on every page says the module is not running because the root
     manager is driving zygote, and what to do about it.
+*   **A 64-bit device's 32-bit zygote is served too.** A phone with 32-bit apps
+    runs two zygotes, `zygote64` and `zygote` (pid 4584 next to 4583 on the
+    device this was found on), and only the 64-bit one was ever injected, so the
+    Status tab could only say "Zygote 32-bit: Not available". One monitor now
+    tracks both ABIs: it matches the target by executable path
+    (`/system/bin/app_process64` and `/system/bin/app_process32`) instead of
+    being built for a single ABI, forks the matching daemon for each, and writes
+    both status rows. The install carries the 32-bit runtime on 64-bit devices
+    (zygiskd32, zygisk-ptrace32, the 32-bit loader library), which it did not
+    before. Each daemon reports to the one monitor socket and is told apart by
+    the pid the kernel attaches to its datagram, so a message is never booked
+    against the wrong zygote. If one ABI keeps failing it is left un-injected for
+    that boot while the other keeps working, instead of stopping the monitor.
 
 ## 1.0.3 - Ezzeldine Zygisk
 

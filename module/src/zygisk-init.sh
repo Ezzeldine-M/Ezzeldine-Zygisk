@@ -167,6 +167,17 @@ ezz_start_monitor() {
     chmod 0755 "$_mon" 2>/dev/null
   fi
 
+  # Which ABIs this install carries. One monitor serves both: a 64-bit device
+  # runs a 32-bit zygote (pid "zygote") as well as zygote64 whenever it has
+  # 32-bit apps, and only one process can ptrace init, so the 64-bit monitor
+  # hands off both. Seeing "32=no" here explains a 32-bit zygote that is never
+  # injected without any other symptom.
+  _abi64=no
+  [ -f "$MODDIR/bin/zygisk-ptrace64" ] && _abi64=yes
+  _abi32=no
+  [ -f "$MODDIR/bin/zygisk-ptrace32" ] && _abi32=yes
+  ezz_log "runtime ABIs served: 64=$_abi64 32=$_abi32"
+
   # The monitor resolves ./bin/zygiskd64, ./module.prop and the module
   # directory ("..") relative to its working directory, so it has to be
   # started from $MODDIR. Started anywhere else it exits at startup after

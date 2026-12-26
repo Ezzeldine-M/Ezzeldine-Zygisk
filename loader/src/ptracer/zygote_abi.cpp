@@ -59,9 +59,18 @@ bool ZygoteAbiManager::is_in_crash_loop() {
     counter.last_start_time = now;
 
     if (counter.count > ZygoteAbiManager::CRASH_LOOP_RETRY_COUNT) {
-        LOGE("giving up after %d injection attempts with no working zygote; "
-             "leaving zygote un-injected so the device can finish booting",
-             counter.count - 1);
+        LOGE("giving up on abi %s after %d injection attempts with no working zygote; "
+             "leaving this zygote un-injected so the device can finish booting",
+             abi_name_, counter.count - 1);
+        // Latch it for the rest of the boot. Other served ABIs keep working:
+        // a failing 32-bit injection must not take the 64-bit runtime down
+        // with it, and the app the user actually needs is usually 64-bit.
+        gave_up_ = true;
+        status_.supported = true;
+        status_.zygote_injected = false;
+        status_.daemon_running = false;
+        status_.daemon_error_info =
+            "gave up after " + std::to_string(counter.count - 1) + " failed injection attempts";
         return true;
     }
     return false;
@@ -103,8 +112,10 @@ bool ZygoteAbiManager::ensure_daemon_created() {
 }
 
 const char* ZygoteAbiManager::check_and_prepare_injection() {
+    if (gave_up_) return nullptr;
     if (is_in_crash_loop()) {
-        monitor_.request_stop("zygote crashed");
+        // No monitor-wide stop here any more: the caller decides, so one ABI
+        // giving up does not stop the other one from being injected.
         return nullptr;
     }
     if (!ensure_daemon_created()) {
