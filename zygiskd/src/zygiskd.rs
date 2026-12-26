@@ -125,11 +125,16 @@ fn handle_connection(mut stream: UnixStream, context: Arc<AppContext>) -> Result
         // These actions are lightweight and handled synchronously.
         DaemonSocketAction::CacheMountNamespace => {
             let pid = stream.read_u32()? as i32;
-            // Only the clean namespace is ever needed: hiding is done by
-            // switching a process into it, and nothing switches back out.
+            // Both clean namespaces are built here, from the same live process,
+            // so neither is ever created on an app's startup path. The narrow
+            // one is what a denylisted app gets; the strict one is what an app
+            // on the no-modules list gets.
             context
                 .mount_manager
                 .save_mount_namespace(pid, MountNamespace::Clean)?;
+            context
+                .mount_manager
+                .save_mount_namespace(pid, MountNamespace::CleanStrict)?;
         }
         DaemonSocketAction::PingHeartbeat => {
             let value = constants::ZYGOTE_INJECTED;
@@ -1367,10 +1372,11 @@ fn uid_in_noinject_list(uid: i32) -> bool {
 }
 
 fn handle_update_mount_namespace(stream: &mut UnixStream, context: &AppContext) -> Result<()> {
-    // The protocol still carries the namespace byte; it is ignored, because the
-    // clean namespace is the only one that exists now.
-    let _requested = stream.read_u8()?;
-    let namespace_type = MountNamespace::Clean;
+    // The namespace the caller asked for: Clean (denylist) or CleanStrict (the
+    // no-modules list). Root is never handed out, because nothing switches
+    // back out of a clean namespace.
+    let requested = stream.read_u8()?;
+    let namespace_type = MountNamespace::try_from(requested)?;
     if let Some(fd) = context.mount_manager.get_namespace_fd(namespace_type) {
         // Namespace is already cached, send the FD to the client.
         // SUCCESS: Send Status '1', then the FD.

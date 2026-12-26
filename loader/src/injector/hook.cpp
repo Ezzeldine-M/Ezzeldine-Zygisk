@@ -122,9 +122,16 @@ DCL_HOOK_FUNC(ssize_t, read, int fd, void *buf, size_t count) {
     return ret;
 }
 
-// Hide the module mounts from a denylisted app by switching it into the cached
-// clean mount namespace. Zygote is never unmounted, so every other process
-// simply inherits zygote's mounts and needs no work here.
+// Hide the mounts from an app by switching it into the cached clean mount
+// namespace. Zygote is never unmounted, so every other process simply inherits
+// zygote's mounts and needs no work here.
+//
+// Two namespaces, two promises. An app on the root manager's denylist keeps the
+// narrow one: the module tree goes, the root solution's own mounts stay, and
+// the modules still run inside it. An app on the module's no-modules list gets
+// the strict one: the module tree and the root solution's own mounts both go,
+// because nothing of ours runs in that process and its mount table is the last
+// thing a detector inside it can read.
 //
 // The root manager and any app the user granted root are never switched, even
 // when the root solution's denylist names a package that shares their uid.
@@ -135,7 +142,10 @@ DCL_HOOK_FUNC(static int, unshare, int flags) {
         const bool exempt =
             (g_ctx->info_flags & (PROCESS_IS_MANAGER | PROCESS_GRANTED_ROOT)) != 0;
         if ((g_ctx->flags & HIDE_MOUNTS) != 0 && !exempt) {
-            ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
+            const auto namespace_type = (g_ctx->flags & STRICT_CLEAN) != 0
+                                            ? zygiskd::MountNamespace::CleanStrict
+                                            : zygiskd::MountNamespace::Clean;
+            ZygiskContext::update_mount_namespace(namespace_type);
         }
     }
 

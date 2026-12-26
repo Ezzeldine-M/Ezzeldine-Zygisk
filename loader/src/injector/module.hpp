@@ -258,6 +258,12 @@ enum : uint32_t {
     /// loading and the FN entry libraries, so nothing of the framework is
     /// mapped or hooked in it. Set from PROCESS_NO_MODULES.
     SKIP_INJECTION = (1u << 6),
+    /// This process is on the no-modules list, so it gets the strict clean
+    /// namespace: the module tree and the root solution's own mounts both go.
+    /// Nothing of ours runs in the process, so nothing has to survive in its
+    /// mount table either. Denylisted apps keep the narrow namespace, where
+    /// the root has to stay usable.
+    STRICT_CLEAN = (1u << 7),
 };
 
 #define DCL_PRE_POST(name)                                                                         \

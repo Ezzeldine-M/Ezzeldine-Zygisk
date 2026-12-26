@@ -111,7 +111,7 @@ enum class SocketAction {
     GetFnModuleDir = 13,
 };
 
-enum class MountNamespace { Clean, Root };
+enum class MountNamespace { Clean, Root, CleanStrict };
 
 /// Returned by GetProcessFlags when the daemon could not be reached or could
 /// not answer. Callers must treat it as "hide the mounts" (fail closed), never

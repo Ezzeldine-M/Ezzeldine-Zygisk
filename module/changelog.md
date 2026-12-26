@@ -4,6 +4,23 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **A no-modules app no longer sees the root at all.** An app on the "no
+    modules" list used to get no injection and no module mounts, which is what
+    it needs, but its `/proc/self/mountinfo` still listed the root solution's own
+    mounts: on the device this was found on, five `tmpfs` entries with source
+    `magisk` (`/product/bin`, `/product/bin/magisk`, `/product/bin/magiskpolicy`,
+    `/debug_ramdisk`, `/system/etc/permissions`). A detector inside the app only
+    had to read its own mount table to see root. That list now gets a second,
+    stricter clean namespace: the module tree goes, and everything the root
+    solution mounted goes with it. The generic half of that rule is still
+    structural, so it covers a solution nobody has named: a mount taken from
+    anywhere in `/data/adb`, a mount pointed inside it, or an overlay whose
+    layers live there is the solution's. On top of it come the well-known points
+    (`/debug_ramdisk`, `/sbin`, `/product/bin`) and the source names the
+    solutions use. The root manager's denylist keeps the narrow namespace
+    exactly as it was, where the modules keep running and the root stays usable,
+    and every app on neither list is untouched.
+
 *   **A second list, for apps that must not see the framework.** The WebUI has a
     new Apps tab. An app on its "no modules" list gets no injection at all: no
     module library is mapped into it, no module hook exists, and it is switched

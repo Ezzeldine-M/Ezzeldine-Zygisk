@@ -87,7 +87,7 @@
 	<string name="settings_authors">Authors</string>
 	<string name="settings_about_text">A Zygisk implementation via ptrace, with FN (Functional Node) modules. A fork of OnyxZygisk.</string>
 	<string name="no_modules_section">Apps with no modules</string>
-	<string name="no_modules_intro">An app on this list gets no Zygisk module at all: nothing is loaded into it and it sees no module mounts. Use it for banking, payment and root-checking apps, and for games that crash. The root manager&apos;s own denylist is separate: it hides the mounts and still runs the modules inside the app.</string>
+	<string name="no_modules_intro">An app on this list gets no Zygisk module at all: nothing is loaded into it, it sees no module mounts, and the root manager&apos;s own mounts are hidden from it as well, so its mount table reads like a phone without root. Use it for banking, payment and root-checking apps, and for games that crash. The root manager&apos;s own denylist is separate: it hides the mounts and still runs the modules inside the app.</string>
 	<string name="no_modules_search">Search apps</string>
 	<string name="no_modules_clear_search">Clear search</string>
 	<string name="no_modules_count">%1$s of %2$s apps listed</string>

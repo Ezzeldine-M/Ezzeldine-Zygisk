@@ -10,20 +10,53 @@ use anyhow::{Result, bail};
 use log::{debug, error, trace};
 use procfs::process::{MountInfo, Process};
 use rustix::thread as rustix_thread;
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs;
 use std::io::Error;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::sync::OnceLock;
 
-/// Represents the two types of mount namespaces the daemon manages.
+/// Represents the mount namespaces the daemon manages.
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
 #[repr(u8)]
 pub enum MountNamespace {
-    /// A "clean" namespace with all root-related mounts removed.
+    /// The clean namespace a denylisted app gets: the module tree is gone, the
+    /// root solution's own mounts stay, because the root has to keep working
+    /// inside that process.
     Clean,
     /// The root namespace of the system, as seen by Zygote.
     Root,
+    /// The clean namespace an app on the no-modules list gets: the module tree
+    /// is gone, and so is everything the root solution itself mounted. Nothing
+    /// of ours runs in that process, so nothing of the solution has to survive
+    /// in it either, and its mount table is the last thing a detector inside
+    /// the app can still read.
+    CleanStrict,
+}
+
+impl MountNamespace {
+    /// The stripping level a namespace type needs, or `None` for the root
+    /// namespace, which is the system's own table and is never modified.
+    fn clean_level(self) -> Option<CleanLevel> {
+        match self {
+            MountNamespace::Clean => Some(CleanLevel::ModuleTree),
+            MountNamespace::CleanStrict => Some(CleanLevel::RootSolution),
+            MountNamespace::Root => None,
+        }
+    }
+}
+
+/// How much of the mount table a clean namespace removes.
+#[derive(Debug, Eq, PartialEq, Copy, Clone)]
+pub enum CleanLevel {
+    /// The module tree only. Structural: no source string is read, no root
+    /// solution is named. This is what a denylisted app gets, where modules
+    /// keep running and the root stays usable.
+    ModuleTree,
+    /// The module tree plus the root solution's own mounts. Used only for the
+    /// no-modules list, where the process gets no injection at all.
+    RootSolution,
 }
 
 impl TryFrom<u8> for MountNamespace {
@@ -32,6 +65,7 @@ impl TryFrom<u8> for MountNamespace {
         match value {
             0 => Ok(MountNamespace::Clean),
             1 => Ok(MountNamespace::Root),
+            2 => Ok(MountNamespace::CleanStrict),
             _ => anyhow::bail!("Invalid MountNamespace value: {}", value),
         }
     }
@@ -56,6 +90,7 @@ pub fn switch_mount_namespace(pid: i32) -> Result<()> {
 /// that represent specific mount namespaces, preventing them from being destroyed.
 pub struct MountNamespaceManager {
     clean_mnt_ns_fd: OnceLock<OwnedFd>,
+    clean_strict_mnt_ns_fd: OnceLock<OwnedFd>,
     root_mnt_ns_fd: OnceLock<OwnedFd>,
 }
 
@@ -64,6 +99,7 @@ impl MountNamespaceManager {
     pub fn new() -> Self {
         Self {
             clean_mnt_ns_fd: OnceLock::new(),
+            clean_strict_mnt_ns_fd: OnceLock::new(),
             root_mnt_ns_fd: OnceLock::new(),
         }
     }
@@ -71,6 +107,7 @@ impl MountNamespaceManager {
     fn get_namespace_storage(&self, namespace_type: MountNamespace) -> &OnceLock<OwnedFd> {
         match namespace_type {
             MountNamespace::Clean => &self.clean_mnt_ns_fd,
+            MountNamespace::CleanStrict => &self.clean_strict_mnt_ns_fd,
             MountNamespace::Root => &self.root_mnt_ns_fd,
         }
     }
@@ -102,13 +139,13 @@ impl MountNamespaceManager {
                 drop(pipe_reader); // Close the side of the pipe we don't use.
                 switch_mount_namespace(pid).unwrap();
 
-                if namespace_type == MountNamespace::Clean {
+                if let Some(level) = namespace_type.clean_level() {
                     // Create a new, private mount namespace for ourselves.
                     unsafe {
                         rustix_thread::unshare_unsafe(rustix_thread::UnshareFlags::NEWNS).unwrap();
                     }
-                    // Unmount all root and module mounts.
-                    Self::clean_mount_namespace().unwrap();
+                    // Unmount everything this level removes.
+                    Self::clean_mount_namespace(level).unwrap();
                 }
 
                 // Signal to the parent that setup is complete.
@@ -150,13 +187,22 @@ impl MountNamespaceManager {
         }
     }
 
-    /// Unmounts the module tree from the current mount namespace.
+    /// Unmounts what a clean namespace removes, at the requested level.
     ///
-    /// The decision is made by where a mount lives, never by the name its
-    /// source reports and never by asking which root solution is running, so the
-    /// rule is the same on every solution and every Android version.
-    /// `is_module_tree_mount` is the whole rule.
-    fn clean_mount_namespace() -> Result<()> {
+    /// `CleanLevel::ModuleTree` is purely structural: the decision is made by
+    /// where a mount lives, never by the name its source reports and never by
+    /// asking which root solution is running, so the rule is the same on every
+    /// solution and every Android version. `is_module_tree_mount` is the whole
+    /// rule.
+    ///
+    /// `CleanLevel::RootSolution` adds the root solution's own mounts on top,
+    /// for the no-modules list only. The generic part of that rule is still
+    /// structural and covers any solution: a mount taken from anywhere inside
+    /// `/data/adb`, mounted anywhere inside it, or an overlay whose options name
+    /// it, is the solution's, whatever it calls itself. The well-known points
+    /// and source names are the extra layer for the tmpfs mounts that live
+    /// outside `/data/adb`.
+    fn clean_mount_namespace(level: CleanLevel) -> Result<()> {
         let mount_infos = Process::myself()?.mountinfo()?;
         let mut unmount_targets: Vec<MountInfo> = Vec::new();
 
@@ -175,7 +221,16 @@ impl MountNamespaceManager {
             let root = info.root.as_str();
             let mount_point = info.mount_point.to_str().unwrap_or("");
             let mount_source = info.mount_source.as_deref();
-            if belongs_to_module_tree(root, mount_point, mount_source, module_device.as_deref()) {
+            let strip = belongs_to_module_tree(root, mount_point, mount_source, module_device.as_deref())
+                || (level == CleanLevel::RootSolution
+                    && belongs_to_root_solution(
+                        root,
+                        mount_point,
+                        mount_source,
+                        &info.mount_options,
+                        &info.super_options,
+                    ));
+            if strip {
                 unmount_targets.push(info);
             }
         }
@@ -254,6 +309,83 @@ fn belongs_to_module_tree(
         (Some(source), Some(device)) => source == device,
         _ => false,
     }
+}
+
+/// Where every root solution keeps its own state, as seen from `/data`'s root.
+/// A bind mount taken from inside it reports the path without the `/data`
+/// prefix, because `/data` is the filesystem's mount point.
+const ADB_DIR: &str = "/data/adb";
+const ADB_ROOT_PREFIX: &str = "/adb";
+
+/// Mount points the root solutions create outside `/data/adb`. Magisk mounts a
+/// tmpfs on each of these; nothing stock lives there.
+const ROOT_SOLUTION_MOUNT_POINTS: [&str; 2] = ["/debug_ramdisk", "/sbin"];
+
+/// Mount point prefixes the solutions mount their own tmpfs under. Magisk puts
+/// its binaries on a tmpfs over `/product/bin` (seen on the device this was
+/// written for: /product/bin, /product/bin/magisk, /product/bin/magiskpolicy).
+/// The rest of /product is part of the stock filesystem and is left alone.
+const ROOT_SOLUTION_MOUNT_PREFIXES: [&str; 1] = ["/product/bin"];
+
+/// Source strings the solutions give their own mounts (Magisk: `magisk`, the
+/// KernelSU family: `KSU`/`KernelSU`, APatch: `APatch`, kpatch: `kpatch`).
+const ROOT_SOLUTION_SOURCES: [&str; 6] =
+    ["magisk", "ksu", "kernelsu", "apatch", "kpatch", "folkpatch"];
+
+/// Whether a mountinfo entry is one the root solution put there itself.
+///
+/// Only the no-modules list uses this: a process that gets no injection has no
+/// reason to see the root at all, and its own mount table is the last place a
+/// detector inside it can still look.
+///
+/// Most of the rule is structural, so an unknown solution is still covered:
+/// anything mounted from inside `/data/adb` (the bind mounts of modules and of
+/// the solution's own files), anything mounted on a path inside `/data/adb`,
+/// and any overlay whose options name `/data/adb` in an upper or lower layer.
+/// On top of that come the solution's well-known mount points and the source
+/// names it uses for the tmpfs mounts it creates outside `/data/adb`.
+fn belongs_to_root_solution(
+    root: &str,
+    mount_point: &str,
+    mount_source: Option<&str>,
+    mount_options: &HashMap<String, Option<String>>,
+    super_options: &HashMap<String, Option<String>>,
+) -> bool {
+    fn under(path: &str, base: &str) -> bool {
+        path == base || path.strip_prefix(base).map_or(false, |rest| rest.starts_with('/'))
+    }
+
+    // A bind mount taken from anywhere in the solution's own directory.
+    if under(root, ADB_ROOT_PREFIX) {
+        return true;
+    }
+    // A mount whose point is inside it (the module tree, a loop image, ours).
+    if under(mount_point, ADB_DIR) {
+        return true;
+    }
+    // The tmpfs mounts the solutions create outside /data/adb.
+    if ROOT_SOLUTION_MOUNT_POINTS.contains(&mount_point)
+        || ROOT_SOLUTION_MOUNT_PREFIXES
+            .iter()
+            .any(|prefix| under(mount_point, prefix))
+    {
+        return true;
+    }
+    // A source that names a solution.
+    if let Some(source) = mount_source {
+        let source = source.to_ascii_lowercase();
+        if ROOT_SOLUTION_SOURCES.iter().any(|name| source.starts_with(name)) {
+            return true;
+        }
+    }
+    // An overlay whose layers live in the solution's directory, whatever the
+    // source string says. Stock overlays name /system and /vendor layers.
+    let names_adb = |options: &HashMap<String, Option<String>>| {
+        options.iter().any(|(key, value)| {
+            key.contains(ADB_DIR) || value.as_deref().is_some_and(|v| v.contains(ADB_DIR))
+        })
+    };
+    names_adb(mount_options) || names_adb(super_options)
 }
 
 #[cfg(test)]
@@ -353,5 +485,212 @@ mod tests {
     fn keeps_lookalike_paths() {
         assert!(!is_module_tree_mount("/", "/data/adb/modules_old"));
         assert!(!is_module_tree_mount("/adb/modules_backup/x", "/system/x"));
+    }
+
+    // --- The no-modules namespace: the root solution's own mounts go too ---
+
+    use super::belongs_to_root_solution;
+    use std::collections::HashMap;
+
+    fn no_options() -> HashMap<String, Option<String>> {
+        HashMap::new()
+    }
+
+    /// Magisk's tmpfs mounts are what a no-modules app could still read: the
+    /// source string says "magisk" and nothing stock lives at these points.
+    #[test]
+    fn strips_magisk_tmpfs_mounts() {
+        assert!(belongs_to_root_solution(
+            "/",
+            "/debug_ramdisk",
+            Some("magisk"),
+            &no_options(),
+            &no_options()
+        ));
+        assert!(belongs_to_root_solution(
+            "/",
+            "/sbin",
+            Some("magisk"),
+            &no_options(),
+            &no_options()
+        ));
+    }
+
+    /// The generic half of the rule: anything taken from inside /data/adb is
+    /// the solution's, whatever it calls itself. /data is mounted at /data, so
+    /// a bind mount of /data/adb/ksu/... reports the path as /adb/ksu/....
+    #[test]
+    fn strips_anything_taken_from_the_solution_directory() {
+        for source in ["KSU", "APatch", "kpatch", "some-new-solution"] {
+            assert!(belongs_to_root_solution(
+                "/adb/ksu/modules/hide/system/bin/su",
+                "/system/bin/su",
+                Some(source),
+                &no_options(),
+                &no_options()
+            ));
+        }
+        assert!(belongs_to_root_solution(
+            "/adb/ap/overlay/system/etc/hosts",
+            "/system/etc/hosts",
+            None,
+            &no_options(),
+            &no_options()
+        ));
+        assert!(belongs_to_root_solution(
+            "/adb/magisk/busybox",
+            "/system/xbin/busybox",
+            None,
+            &no_options(),
+            &no_options()
+        ));
+    }
+
+    /// A mount whose point is inside the solution's directory.
+    #[test]
+    fn strips_mounts_pointed_inside_the_solution_directory() {
+        assert!(belongs_to_root_solution(
+            "/",
+            "/data/adb/ksu",
+            Some("/dev/block/loop3"),
+            &no_options(),
+            &no_options()
+        ));
+    }
+
+    /// KernelSU and APatch overlay system paths with the solution's directory as
+    /// an upper layer. The source says "overlay", which stock Android also uses,
+    /// so the options are what gives it away.
+    #[test]
+    fn strips_overlays_whose_layers_live_in_the_solution_directory() {
+        let mut super_options = HashMap::new();
+        super_options.insert(
+            "upperdir".to_string(),
+            Some("/data/adb/ksu/modules/hide/system".to_string()),
+        );
+        assert!(belongs_to_root_solution(
+            "/",
+            "/system",
+            Some("overlay"),
+            &no_options(),
+            &super_options
+        ));
+    }
+
+    /// The exact shape seen on a Magisk device from inside a no-modules app:
+    /// five tmpfs mounts, all with source "magisk", none of them at a path the
+    /// module tree rule reaches.
+    #[test]
+    fn strips_every_magisk_mount_seen_on_a_real_device() {
+        for point in [
+            "/product/bin",
+            "/product/bin/magisk",
+            "/product/bin/magiskpolicy",
+            "/debug_ramdisk",
+            "/system/etc/permissions",
+        ] {
+            assert!(
+                belongs_to_root_solution(
+                    "/",
+                    point,
+                    Some("magisk"),
+                    &no_options(),
+                    &no_options()
+                ),
+                "{point} must be stripped"
+            );
+        }
+    }
+
+    /// The well-known points and prefixes cover a solution whose source string
+    /// we do not know.
+    #[test]
+    fn strips_known_points_without_reading_the_source() {
+        for point in ["/debug_ramdisk", "/sbin", "/product/bin"] {
+            assert!(
+                belongs_to_root_solution(
+                    "/",
+                    point,
+                    Some("tmpfs"),
+                    &no_options(),
+                    &no_options()
+                ),
+                "{point} must be stripped"
+            );
+        }
+        // The rest of /product is stock and stays.
+        assert!(!belongs_to_root_solution(
+            "/",
+            "/product/etc",
+            Some("tmpfs"),
+            &no_options(),
+            &no_options()
+        ));
+    }
+
+    /// The rule must not touch a stock mount table: that would take the app's
+    /// own system apart in the name of hiding root.
+    #[test]
+    fn keeps_stock_mounts() {
+        let stock = [
+            ("/", "/"),
+            ("/", "/system"),
+            ("/", "/vendor"),
+            ("/", "/product"),
+            ("/", "/data"),
+            ("/", "/proc"),
+            ("/", "/dev"),
+            ("/", "/storage"),
+            ("/", "/mnt/pass_through/0/emulated"),
+        ];
+        for (root, point) in stock {
+            assert!(
+                !belongs_to_root_solution(
+                    root,
+                    point,
+                    Some("/dev/block/dm-5"),
+                    &no_options(),
+                    &no_options()
+                ),
+                "{point} must survive"
+            );
+        }
+        // A stock overlay names /system layers, not /data/adb.
+        let mut super_options = HashMap::new();
+        super_options.insert("lowerdir".to_string(), Some("/system".to_string()));
+        assert!(!belongs_to_root_solution(
+            "/",
+            "/vendor",
+            Some("overlay"),
+            &no_options(),
+            &super_options
+        ));
+    }
+
+    /// A path that merely starts with the same letters is not the solution's
+    /// directory, and a lookalike mount point is not a well-known one.
+    #[test]
+    fn keeps_lookalike_solution_paths() {
+        assert!(!belongs_to_root_solution(
+            "/adb_old/x",
+            "/system/x",
+            Some("/dev/block/dm-9"),
+            &no_options(),
+            &no_options()
+        ));
+        assert!(!belongs_to_root_solution(
+            "/",
+            "/sbin_old",
+            Some("/dev/block/dm-9"),
+            &no_options(),
+            &no_options()
+        ));
+        assert!(!belongs_to_root_solution(
+            "/",
+            "/data/adb_old",
+            Some("/dev/block/dm-9"),
+            &no_options(),
+            &no_options()
+        ));
     }
 }

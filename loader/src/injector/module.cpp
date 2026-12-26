@@ -450,8 +450,8 @@ void ZygiskContext::app_specialize_pre() {
     // clean namespace. That is the only promise worth making to a bank, because
     // it is the only one a detector inside the process cannot contradict.
     if ((info_flags & PROCESS_NO_MODULES) != 0 && (info_flags & PROCESS_IS_MANAGER) == 0) {
-        LOGI("[%s] is on the no-modules list: no injection, clean namespace", process);
-        flags |= HIDE_MOUNTS | SKIP_INJECTION;
+        LOGI("[%s] is on the no-modules list: no injection, strict clean namespace", process);
+        flags |= HIDE_MOUNTS | SKIP_INJECTION | STRICT_CLEAN;
     }
 
     flags |= APP_SPECIALIZE;
@@ -585,7 +585,17 @@ void ZygiskContext::nativeForkAndSpecialize_post() {
 // -----------------------------------------------------------------
 
 bool ZygiskContext::update_mount_namespace(zygiskd::MountNamespace namespace_type) {
-    const char *type_str = (namespace_type == zygiskd::MountNamespace::Clean ? "Clean" : "Root");
+    const char *type_str = "Root";
+    switch (namespace_type) {
+    case zygiskd::MountNamespace::Clean:
+        type_str = "Clean";
+        break;
+    case zygiskd::MountNamespace::CleanStrict:
+        type_str = "CleanStrict";
+        break;
+    case zygiskd::MountNamespace::Root:
+        break;
+    }
     LOGV("updating mount namespace to type %s", type_str);
 
     int ns_fd = zygiskd::UpdateMountNamespace(namespace_type);
