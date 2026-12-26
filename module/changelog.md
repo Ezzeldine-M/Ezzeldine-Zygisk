@@ -1,24 +1,3 @@
-## 1.0.1 - Ezzeldine Zygisk
-
-The module no longer claims the root manager's built-in Zygisk is running.
-
-*   **Nothing is exported into the manager.** The loader used to call
-    `setenv("ZYGISK_ENABLED", "1")` in the root manager's process. That is
-    Magisk's own "the built-in Zygisk is running" variable, so the manager app
-    and every child it spawned believed the built-in was on while it was off,
-    and Magisk showed "Reboot to apply changes" for a switch nobody had touched.
-    The call is gone.
-*   **The stand-down check reads the root manager, not the environment.** The
-    module stands down when the built-in Zygisk is genuinely on, and it now asks
-    the root manager's own setting (Magisk: `settings.zygisk` in `magisk.db`,
-    the same row the app reads) instead of `ZYGISK_ENABLED`, which any process
-    could be carrying. KernelSU and APatch have no built-in Zygisk, so the check
-    is always off there. If the setting cannot be read, the module runs and says
-    so in its log, rather than guessing.
-*   **The WebUI says when it is standing down.** When the built-in Zygisk is on,
-    a banner on every page says the module is not running because the root
-    manager is driving zygote, and what to do about it.
-
 ## 1.0.0 - Ezzeldine Zygisk
 
 The version is renumbered to 1.0.0 because this build is flashed by hand: it does
@@ -52,6 +31,22 @@ stay as they were written.
     `/proc/net/unix` lists every socket path to any process that can read it and
     procfs is not namespaced. Both sides fall back to the work directory when the
     directory is missing.
+*   **Nothing is exported into the manager.** The loader used to call
+    `setenv("ZYGISK_ENABLED", "1")` in the root manager's process. That is
+    Magisk's own "the built-in Zygisk is running" variable, so the manager app
+    and every child it spawned believed the built-in was on while it was off,
+    and Magisk showed "Reboot to apply changes" for a switch nobody had touched.
+    The call is gone.
+*   **The stand-down check reads the root manager, not the environment.** The
+    module stands down when the built-in Zygisk is genuinely on, and it now asks
+    the root manager's own setting (Magisk: `settings.zygisk` in `magisk.db`,
+    the same row the app reads) instead of `ZYGISK_ENABLED`, which any process
+    could be carrying. KernelSU and APatch have no built-in Zygisk, so the check
+    is always off there. If the setting cannot be read, the module runs and says
+    so in its log, rather than guessing.
+*   **The WebUI says when it is standing down.** When the built-in Zygisk is on,
+    a banner on every page says the module is not running because the root
+    manager is driving zygote, and what to do about it.
 
 ## 1.0.3 - Ezzeldine Zygisk
 
