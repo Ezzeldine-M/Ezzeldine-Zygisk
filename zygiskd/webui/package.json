@@ -20,7 +20,7 @@
 		"@headlessui/react": "^2.2.10",
 		"@radix-ui/react-slider": "^1.4.7",
 		"kernelsu-alt": "^3.1.2",
-		"react": "^19.3.0",
+		"react": "^19.3.1",
 		"react-dom": "^19.3.0"
 	},
 	"devDependencies": {
@@ -32,7 +32,7 @@
 		"@svgr/plugin-jsx": "^8.1.0",
 		"@tailwindcss/vite": "^4.3.3",
 		"@types/node": "^26.6.2",
-		"@types/react": "^19.3.0",
+		"@types/react": "^19.3.4",
 		"@types/react-dom": "^19.3.0",
 		"@vitejs/plugin-react": "^6.1.1",
 		"tailwindcss": "^4.3.3",
