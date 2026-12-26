@@ -9,6 +9,7 @@ mod apatch;
 mod kernelsu;
 mod magisk;
 
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 /// Represents the detected root solution on the system.
@@ -125,6 +126,30 @@ pub fn uid_is_manager(uid: i32) -> bool {
         RootImpl::Magisk => magisk::uid_is_manager(uid),
         _ => false,
     }
+}
+
+/// The package names a UID owns, as `pm` reports them.
+///
+/// A shared UID can own more than one package, so the whole list is returned
+/// rather than the first line: the WebUI's lists are keyed by package name and
+/// any match counts. An empty result means the lookup itself failed, which must
+/// never be read as "this app is not listed".
+pub fn package_names_for_uid(uid: i32) -> Vec<String> {
+    let uid_arg = uid.to_string();
+    let output = Command::new("pm")
+        .args(["list", "packages", "--uid", uid_arg.as_str()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("package:"))
+        .map(|entry| entry.split(' ').next().unwrap_or(entry).trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 // --- WebUI-facing pass-throughs (APatch) ---

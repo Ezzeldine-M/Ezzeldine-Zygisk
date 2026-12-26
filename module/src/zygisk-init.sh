@@ -76,9 +76,9 @@ if _running=$(ezz_monitor_pid); then
 fi
 
 # ── Workspace ─────────────────────────────────────────────────────────────────
-# Runtime sockets share this directory with persistent user preferences such
-# as hot-plug flags and mount mode. Preserve the directory across reboots and
-# remove only stale IPC endpoints from the previous session.
+# The work directory holds persistent user preferences (hot-plug flags, the
+# no-modules list) and the log. Preserve it across reboots and remove only stale
+# IPC endpoints from the previous session.
 #
 # hotplug_restart_guard is deliberately NOT deleted here: it is the hot-plug
 # circuit breaker's crash evidence. If the previous session ended while a
@@ -86,7 +86,20 @@ fi
 # (see resolve_stale_restart_guard). Deleting the file here would destroy
 # that evidence and let a system_server-crashing module loop every boot.
 create_sys_perm "$TMP_PATH"
+# The runtime's sockets live outside the work directory. /proc/net/unix shows
+# the path of every filesystem socket to any process that can read it, and
+# procfs is not namespaced, so a socket named after this module's directory
+# would name it in a place the clean mount namespace cannot reach. The directory
+# below is neutral on purpose and carries the same owner and label as the work
+# directory, so zygote can reach it; the runtime falls back to the work
+# directory when it is missing.
+#
+# Must match kSocketDir in loader/src/include/daemon.hpp and PATH_SOCKET_DIR in
+# zygiskd/src/constants.rs.
+EZZ_SOCKET_DIR=/data/adb/.bridge
+create_sys_perm "$EZZ_SOCKET_DIR"
 rm -f "$TMP_PATH"/*.sock "$TMP_PATH/init_monitor" \
+  "$EZZ_SOCKET_DIR"/*.sock "$EZZ_SOCKET_DIR/init_monitor" \
   "$TMP_PATH"/hotplug_activated/*.applying
 
 # ── Boot-loop fail-safe ───────────────────────────────────────────────────────

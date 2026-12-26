@@ -64,8 +64,24 @@ export interface SystemState {
 	fns: FnNodeInfo[];
 }
 
+/** One installed package and whether it is on the "no modules" list. */
+export interface PackageEntry {
+	name: string;
+	/** True when `<workdir>/noinject/<name>` exists. */
+	noModules: boolean;
+}
+
 /** Module ids are directory basenames; anything else is a malformed payload. */
 const MODULE_ID = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * Package names become a file name on the device, so they are validated before
+ * they are used as one. Android package names use the same alphabet as module
+ * ids, which is why the two share a pattern.
+ */
+export function isValidPackageName(value: unknown): value is string {
+	return isValidModuleId(value);
+}
 
 export function isValidModuleId(value: unknown): value is string {
 	return (
@@ -163,6 +179,48 @@ export function parseStatus(output: string): SystemState {
 	}
 	data.monitor = parseMonitor(monitorText);
 	return data;
+}
+
+/**
+ * Parse the package list the "no modules" screen works from.
+ *
+ * Two sections: every installed package, then the packages already on the list.
+ * A package can be on the list and no longer installed (uninstalled while the
+ * flag stayed behind); it is kept so the row is still visible and can be
+ * switched off, instead of becoming an invisible flag on disk.
+ */
+export function parsePackages(output: string): PackageEntry[] {
+	const entries = new Map<string, PackageEntry>();
+	let section: "keys" | "installed" | "listed" = "keys";
+	let protocol = false;
+	for (const line of output.split("\n")) {
+		if (line === "@@installed") {
+			section = "installed";
+			continue;
+		}
+		if (line === "@@listed") {
+			section = "listed";
+			continue;
+		}
+		const value = line.trim();
+		if (value === "") continue;
+		if (section === "keys") {
+			if (value === "packages_protocol=1") protocol = true;
+			continue;
+		}
+		if (!isValidPackageName(value)) continue;
+		if (section === "installed") {
+			if (!entries.has(value)) entries.set(value, { name: value, noModules: false });
+		} else {
+			const existing = entries.get(value);
+			if (existing) existing.noModules = true;
+			else entries.set(value, { name: value, noModules: true });
+		}
+	}
+	// A payload without its protocol marker is a broken shell, not an empty
+	// device: reporting "no packages" would hide the failure.
+	if (!protocol) return [];
+	return [...entries.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**

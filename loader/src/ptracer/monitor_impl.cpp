@@ -265,7 +265,14 @@ bool AppMonitor::SocketHandler::Init() {
         .sun_family = AF_UNIX,
         .sun_path = {0},
     };
-    sprintf(addr.sun_path, "%s/%s", zygiskd::GetTmpPath().c_str(), AppMonitor::SOCKET_NAME);
+    // Prefer the neutral socket directory: /proc/net/unix shows the path of
+    // every filesystem socket, so a socket inside the work directory names this
+    // module to anything that can read it. The work directory is the fallback
+    // for an install where the startup script could not create the directory.
+    const std::string socket_dir =
+        access(kSocketDir, X_OK) == 0 ? std::string(kSocketDir) : zygiskd::GetTmpPath();
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/%s", socket_dir.c_str(),
+             AppMonitor::SOCKET_NAME);
     socklen_t socklen = sizeof(sa_family_t) + strlen(addr.sun_path);
     if (bind(sock_fd_, (struct sockaddr *) &addr, socklen) == -1) {
         PLOGE("bind socket");

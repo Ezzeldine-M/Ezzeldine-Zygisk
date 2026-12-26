@@ -442,12 +442,35 @@ void ZygiskContext::app_specialize_pre() {
         flags |= HIDE_MOUNTS;
     }
 
+    // The WebUI's "no modules" list is a different answer from the root
+    // manager's denylist. The denylist hides the mounts and still runs the
+    // modules, which is what a browser that needs LSPosed wants. This list is
+    // for the apps that must not see the framework at all: no module library
+    // is mapped, no module hook exists, and the process is switched into the
+    // clean namespace. That is the only promise worth making to a bank, because
+    // it is the only one a detector inside the process cannot contradict.
+    if ((info_flags & PROCESS_NO_MODULES) != 0 && (info_flags & PROCESS_IS_MANAGER) == 0) {
+        LOGI("[%s] is on the no-modules list: no injection, clean namespace", process);
+        flags |= HIDE_MOUNTS | SKIP_INJECTION;
+    }
+
     flags |= APP_SPECIALIZE;
-    if (!skip_zygiskd) run_modules_pre();
+    if (!skip_zygiskd && (flags & SKIP_INJECTION) == 0) run_modules_pre();
 }
 
 void ZygiskContext::app_specialize_post() {
     run_modules_post();
+
+    // With nothing injected there is nothing left in this process that needs
+    // the loader, so arm the unloader now instead of waiting for the first
+    // property_get to do it: the loader's own mapping is the last trace a
+    // detector in this process can see, and it is only unmapped when ART
+    // creates its first thread. Installing the hook here moves that unmapping
+    // to the first thread creation, which happens at the start of app startup.
+    if ((flags & SKIP_INJECTION) != 0 && !g_hook->skip_hooking_unloader) {
+        g_hook->hook_unloader();
+        g_hook->skip_hooking_unloader = true;
+    }
 
     if ((info_flags & PROCESS_IS_MANAGER) == PROCESS_IS_MANAGER) {
         LOGI("current uid %d is manager!", args.app->uid);

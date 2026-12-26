@@ -191,6 +191,10 @@ size_t sanitize_tracer_pid_in_buffer(char *buf, size_t nbytes) {
 //   - `memfd:...`         — a raw memfd_create file backing an exec mapping
 //     (remote_csoloader or system-linker fd load).
 //   - `zygisk-module`     — the on-disk path of a Zygisk module .so.
+//   - `libzygisk.so`      the loader itself, injected into zygote from the work
+//     directory and inherited by every fork until it unmaps itself.
+//   - `ezzzygisk`         the work directory, which names this module the same
+//     way.
 //
 // We cannot mremap-anonymize these mappings in general: third-party module
 // code may still be executing, and replacing its .text would crash the
@@ -213,6 +217,11 @@ size_t sanitize_maps_in_buffer(char *buf, size_t nbytes) {
         "jit-cache-zygisk",
         "memfd:",
         "zygisk-module",
+        // The loader's own mapping and the work directory it is loaded from.
+        // Both are inherited from zygote, so they exist in every forked process
+        // until the loader unmaps itself.
+        "libzygisk.so",
+        "ezzzygisk",
     };
 
     size_t i = 0;

@@ -133,7 +133,7 @@ fn handle_connection(mut stream: UnixStream, context: Arc<AppContext>) -> Result
         }
         DaemonSocketAction::PingHeartbeat => {
             let value = constants::ZYGOTE_INJECTED;
-            utils::unix_datagram_sendto(CONTROLLER_SOCKET.get().unwrap(), &value.to_le_bytes())?;
+            send_to_controller(&value.to_le_bytes())?;
         }
         DaemonSocketAction::ZygoteRestart => {
             info!("Zygote restarted, cleaning up companion sockets.");
@@ -146,7 +146,7 @@ fn handle_connection(mut stream: UnixStream, context: Arc<AppContext>) -> Result
         }
         DaemonSocketAction::SystemServerStarted => {
             let value = constants::SYSTEM_SERVER_STARTED;
-            utils::unix_datagram_sendto(CONTROLLER_SOCKET.get().unwrap(), &value.to_le_bytes())?;
+            send_to_controller(&value.to_le_bytes())?;
             handle_hotplug_restart_guard();
             // FN `boot` (service.sh) scripts run at late-start, after
             // system_server is up — the same point Magisk runs service.sh.
@@ -198,6 +198,44 @@ fn handle_threaded_action(
     }
 }
 
+/// The directory the runtime's sockets live in.
+///
+/// The neutral directory is used when the module's startup script has created
+/// it. `/proc/net/unix` shows the path of every filesystem socket, so a socket
+/// inside the work directory names this module to anything that reads it. When
+/// the directory is absent (a manual daemon start, or an install that predates
+/// it) the work directory is used, and the loader's own fallback finds it there.
+fn socket_dir(tmp_path: &str) -> String {
+    if Path::new(constants::PATH_SOCKET_DIR).is_dir() {
+        constants::PATH_SOCKET_DIR.to_string()
+    } else {
+        tmp_path.to_string()
+    }
+}
+
+/// Sends one datagram to the monitor's control socket.
+///
+/// The neutral socket directory is tried first and the work directory second:
+/// both sides prefer the neutral directory, but a monitor that had to fall back
+/// (or an install that predates the directory) must still receive the message.
+fn send_to_controller(buf: &[u8]) -> Result<()> {
+    let primary = CONTROLLER_SOCKET.get().unwrap();
+    match utils::unix_datagram_sendto(primary, buf) {
+        Ok(()) => Ok(()),
+        Err(primary_error) => {
+            let fallback = format!("{}/init_monitor", TMP_PATH.get().unwrap());
+            if fallback == *primary {
+                return Err(primary_error);
+            }
+            utils::unix_datagram_sendto(&fallback, buf).with_context(|| {
+                format!(
+                    "controller socket {primary} refused the datagram ({primary_error:#}); {fallback} refused it too"
+                )
+            })
+        }
+    }
+}
+
 /// Initializes global path variables from the daemon work directory.
 fn initialize_globals(tmp_path: Option<&str>) -> Result<()> {
     let tmp_path = match tmp_path {
@@ -209,13 +247,13 @@ fn initialize_globals(tmp_path: Option<&str>) -> Result<()> {
     };
     TMP_PATH.set(tmp_path).unwrap();
 
+    let sockets = socket_dir(TMP_PATH.get().unwrap());
     CONTROLLER_SOCKET
-        .set(format!("{}/init_monitor", TMP_PATH.get().unwrap()))
+        .set(format!("{sockets}/init_monitor"))
         .unwrap();
     DAEMON_SOCKET_PATH
         .set(format!(
-            "{}/{}",
-            TMP_PATH.get().unwrap(),
+            "{sockets}/{}",
             lp_select!("/cp32.sock", "/cp64.sock")
         ))
         .unwrap();
@@ -250,8 +288,7 @@ fn send_startup_info(modules: &[Module]) -> Result<()> {
     msg.extend_from_slice(&(info.len() as u32 + 1).to_le_bytes());
     msg.extend_from_slice(info.as_bytes());
     msg.push(0); // Null terminator
-    utils::unix_datagram_sendto(CONTROLLER_SOCKET.get().unwrap(), &msg)
-        .context("Failed to send startup info to controller")
+    send_to_controller(&msg).context("Failed to send startup info to controller")
 }
 
 fn refresh_controller_info() {
@@ -1287,6 +1324,11 @@ fn handle_get_process_flags(stream: &mut UnixStream) -> Result<()> {
         if root_impl::uid_should_umount(uid) {
             flags |= ProcessFlags::PROCESS_ON_DENYLIST;
         }
+        // The WebUI's own list, independent of the root manager's denylist:
+        // these apps get no module at all, and the clean namespace.
+        if uid_in_noinject_list(uid) {
+            flags |= ProcessFlags::PROCESS_NO_MODULES;
+        }
     }
 
     match root_impl::get() {
@@ -1299,6 +1341,29 @@ fn handle_get_process_flags(stream: &mut UnixStream) -> Result<()> {
     trace!("Flags for UID {}: {:?}", uid, flags);
     stream.write_u32(flags.bits())?;
     Ok(())
+}
+
+/// Whether the user put this app on the WebUI's "no modules" list.
+///
+/// The list is one flag file per package in `<workdir>/noinject/<package>`, the
+/// same shape as the per-module switches in `<workdir>/disabled/`, so the WebUI
+/// changes it with a plain shell write and the daemon needs no call of its own.
+/// It is read fresh on every fork, which is why a change takes effect on the
+/// next app launch.
+fn uid_in_noinject_list(uid: i32) -> bool {
+    let dir = Path::new(TMP_PATH.get().unwrap()).join(constants::PATH_NOINJECT_DIR);
+    if !dir.is_dir() {
+        return false;
+    }
+    root_impl::package_names_for_uid(uid)
+        .into_iter()
+        .any(|package| {
+            let listed = dir.join(&package).exists();
+            if listed {
+                info!("Package {package} (uid {uid}) is on the no-modules list");
+            }
+            listed
+        })
 }
 
 fn handle_update_mount_namespace(stream: &mut UnixStream, context: &AppContext) -> Result<()> {

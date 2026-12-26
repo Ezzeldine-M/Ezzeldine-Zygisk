@@ -42,6 +42,18 @@ const DEV_STATE = [
 	"F|prop_shield|Property Shield|2.1|system_server|all|disabled",
 ].join("\n");
 
+const DEV_PACKAGES = [
+	"packages_protocol=1",
+	"@@installed",
+	"com.android.chrome",
+	"com.android.settings",
+	"com.banquemisr.channel",
+	"com.google.android.gms",
+	"org.telegram.messenger",
+	"@@listed",
+	"com.banquemisr.channel",
+].join("\n");
+
 const DEV_LOGS = [
 	"I/zygiskd(1234): Welcome to Ezzeldine Zygisk",
 	"I/zygisk-core64(1256): zygisk library injected, version v1.0",
@@ -77,6 +89,9 @@ export function createDevBridge(): Bridge {
 			// its own protocol marker has to win first.
 			if (command.includes("status_protocol")) {
 				return Promise.resolve(reply(DEV_STATE));
+			}
+			if (command.includes("packages_protocol")) {
+				return Promise.resolve(reply(DEV_PACKAGES));
 			}
 			if (command.includes("logcat")) return Promise.resolve(reply(DEV_LOGS));
 			if (command.includes("apply-staged-update")) {

@@ -46,6 +46,31 @@ pub const PATH_MODULES_UPDATE_DIR: &str = "/data/adb/modules_update";
 pub const PATH_APATCH_UPDATE_FLAG: &str = "/data/adb/ap/update";
 /// The name of the FN (Functional Node) directory inside the daemon work directory.
 pub const PATH_FN_DIR: &str = "fn";
+
+/// The WebUI's "no modules" list: one empty flag file per package name inside
+/// this directory, the same shape as the per-module switches under `disabled/`.
+///
+/// A package on this list is a different answer from the root manager's
+/// denylist. The denylist keeps its own meaning (hide the mounts, still run the
+/// modules), because a browser that needs LSPosed wants exactly that. This list
+/// is for the apps that must not see the framework at all: no module library,
+/// no module hook, and the clean mount namespace.
+pub const PATH_NOINJECT_DIR: &str = "noinject";
+
+/// Where the runtime keeps its unix sockets.
+///
+/// Deliberately not inside the work directory: `/proc/net/unix` lists the path
+/// of every filesystem socket to any process that can read it, procfs is not
+/// namespaced, and the clean namespace cannot hide a path in it. A socket at
+/// `<workdir>/cp64.sock` therefore names this module to a detector that looks
+/// for it. `zygisk-init.sh` creates this directory with the same owner and
+/// label as the work directory; when it is missing, every socket falls back to
+/// the work directory so an older install keeps working.
+///
+/// Must match `kSocketDir` in loader/src/include/daemon.hpp and the directory
+/// named in module/src/zygisk-init.sh.
+pub const PATH_SOCKET_DIR: &str = "/data/adb/.bridge";
+
 /// Magisk module root. FN packages may be installed directly as ordinary
 /// Magisk modules; those directories are discovered by their `fn.prop` file.
 pub const PATH_MAGISK_MODULES_DIR: &str = "/data/adb/modules";
@@ -94,6 +119,10 @@ bitflags! {
         const PROCESS_GRANTED_ROOT = 1 << 0;
         /// The process is on the denylist and module mounts should be hidden.
         const PROCESS_ON_DENYLIST = 1 << 1;
+        /// The package is on the WebUI's "no modules" list: the loader must not
+        /// inject any module into this process and must switch it into the
+        /// clean mount namespace.
+        const PROCESS_NO_MODULES = 1 << 2;
         /// The process is the root manager application itself.
         const PROCESS_IS_MANAGER = 1 << 27;
         /// The active root solution is APatch.

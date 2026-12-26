@@ -5,7 +5,9 @@ import {
 	deriveOverallState,
 	formatVersion,
 	isValidModuleId,
+	isValidPackageName,
 	parseLogLineCount,
+	parsePackages,
 	parseMonitor,
 	parseStatus,
 	shellQuote,
@@ -271,5 +273,60 @@ describe("formatVersion", () => {
 	test("degrades to a placeholder", () => {
 		assert.equal(formatVersion(undefined), "v?");
 		assert.equal(formatVersion(""), "v?");
+	});
+});
+
+describe("parsePackages", () => {
+	const OUTPUT = [
+		"packages_protocol=1",
+		"@@installed",
+		"com.android.settings",
+		"com.banquemisr.channel",
+		"org.telegram.messenger",
+		"@@listed",
+		"com.banquemisr.channel",
+		"com.gone.uninstalled",
+	].join("\n");
+
+	test("marks the packages that are on the list", () => {
+		const packages = parsePackages(OUTPUT);
+		const byName = new Map(packages.map((entry) => [entry.name, entry.noModules]));
+		assert.equal(byName.get("com.banquemisr.channel"), true);
+		assert.equal(byName.get("org.telegram.messenger"), false);
+	});
+
+	test("keeps a listed package that is no longer installed", () => {
+		const packages = parsePackages(OUTPUT);
+		assert.ok(packages.some((entry) => entry.name === "com.gone.uninstalled"));
+	});
+
+	test("sorts by package name", () => {
+		const names = parsePackages(OUTPUT).map((entry) => entry.name);
+		assert.deepEqual(names, [
+			"com.android.settings",
+			"com.banquemisr.channel",
+			"com.gone.uninstalled",
+			"org.telegram.messenger",
+		]);
+	});
+
+	test("a payload without its protocol marker is not an empty device", () => {
+		assert.deepEqual(parsePackages("com.android.settings"), []);
+	});
+
+	test("drops rows that are not a package name", () => {
+		const packages = parsePackages(
+			["packages_protocol=1", "@@installed", "../escape", "com.ok.app"].join("\n"),
+		);
+		assert.deepEqual(
+			packages.map((entry) => entry.name),
+			["com.ok.app"],
+		);
+	});
+
+	test("package names are validated before they become a file name", () => {
+		assert.equal(isValidPackageName("com.banquemisr.channel"), true);
+		assert.equal(isValidPackageName("../noinject"), false);
+		assert.equal(isValidPackageName(""), false);
 	});
 });

@@ -9,6 +9,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string_view>
 
 #include "daemon.hpp"  // For GetTmpPath
@@ -55,10 +56,20 @@ void send_control_command(Command cmd) {
         .sun_family = AF_UNIX,
         .sun_path = {0},
     };
-    sprintf(addr.sun_path, "%s/%s", zygiskd::GetTmpPath().c_str(), AppMonitor::SOCKET_NAME);
-    socklen_t socklen = sizeof(sa_family_t) + strlen(addr.sun_path);
+    socklen_t socklen = sizeof(sa_family_t);
 
-    auto nsend = sendto(sockfd, (void *) &cmd, sizeof(cmd), 0, (sockaddr *) &addr, socklen);
+    // The monitor prefers the neutral socket directory and falls back to the
+    // work directory; the sender has to look in both, in the same order.
+    const std::string dirs[] = {kSocketDir, zygiskd::GetTmpPath()};
+    ssize_t nsend = -1;
+    for (const auto &dir : dirs) {
+        memset(addr.sun_path, 0, sizeof(addr.sun_path));
+        snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/%s", dir.c_str(),
+                 AppMonitor::SOCKET_NAME);
+        socklen = sizeof(sa_family_t) + strlen(addr.sun_path);
+        nsend = sendto(sockfd, (void *) &cmd, sizeof(cmd), 0, (sockaddr *) &addr, socklen);
+        if (nsend != -1) break;
+    }
     if (nsend == -1) {
         err(EXIT_FAILURE, "send");
     } else if (nsend != sizeof(cmd)) {

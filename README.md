@@ -30,17 +30,27 @@ Works out of the box on **APatch**, **KernelSU** (including LKM late-load), and 
 
 ### Built-in WebUI
 
-A full control panel built with React + Vite + Tailwind CSS, served locally by KernelSU / APatch Manager / MMRL — no network port, no server process. Status, module list, FN management, logcat viewer and settings. A strictly monochrome design in light, dark and pure-black themes. [Learn more →](docs/WEBUI.md)
+A full control panel built with React + Vite + Tailwind CSS, served locally by KernelSU / APatch Manager / MMRL — no network port, no server process. Status, module list, per-app isolation, FN management, logcat viewer and settings. A strictly monochrome design in light, dark and pure-black themes. [Learn more →](docs/WEBUI.md)
 
 ### Advanced stealth
 
-A two-layer DenyList that keeps root invisible to detection-hardened apps:
+Two lists, because "hide the mounts" and "pretend the framework is not here" are
+different questions:
 
-| Strategy | How it works |
+| List | What the app gets |
 | :--- | :--- |
-| **Namespace switch** | Zygote keeps its mounts. A denylisted app is moved into a cached, completely clean mount namespace via `setns` on its first fork. The root manager and any app you granted root are never switched, so root keeps working where it has to. |
+| **Root manager DenyList** | The mounts are hidden, the modules still load and run inside the app. Right for a browser that needs LSPosed. |
+| **No modules** (WebUI, Apps tab) | No module library is mapped, no module hook exists, and the app runs in the cached clean mount namespace. Right for banking, payment and root-checking apps. |
 
-No traces in `/proc/self/maps`, no leaked mount points, no stale file descriptors.
+The clean namespace is built by one structural rule: a mount is removed if, and
+only if, it lives inside the module tree (`/adb/modules/...`,
+`/data/adb/modules/...`). No source string is read and the root solution is never
+asked, so the rule is the same on Magisk, KernelSU, APatch and FolkPatch. The root
+manager and any app you granted root are never switched or stripped, so root keeps
+working where it has to.
+
+No traces in `/proc/self/maps`, no leaked mount points, no socket paths that name
+the module, no stale file descriptors.
 
 ### Userspace-only, no kernel module
 
@@ -60,6 +70,11 @@ Flash the zip from the [latest release](https://github.com/Ezzeldine-M/Ezzeldine
 | :--- | :--- |
 | **APatch / KernelSU** | Enable **Umount modules** for the target app |
 | **Magisk** | **Configure DenyList** (keep Magisk's own *Enforce DenyList* **off**) |
+
+An app that must not see the framework at all, such as a bank or a game that
+crashes, goes on the WebUI's own list instead: open the **Apps** tab and switch
+that app on. It is a separate list on purpose, and it applies to the app's next
+start.
 
 ### Open the WebUI
 

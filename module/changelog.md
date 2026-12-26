@@ -1,3 +1,35 @@
+## 1.0.0 - Ezzeldine Zygisk
+
+The version is renumbered to 1.0.0 because this build is flashed by hand: it does
+not need to outrank the 1.0.x test builds that came before it. The entries below
+stay as they were written.
+
+*   **A second list, for apps that must not see the framework.** The WebUI has a
+    new Apps tab. An app on its "no modules" list gets no injection at all: no
+    module library is mapped into it, no module hook exists, and it is switched
+    into the clean mount namespace. That is the only promise worth making to a
+    bank or a game that looks for injected code, because it is the only one a
+    detector inside the process cannot contradict. The root manager's own
+    denylist keeps its meaning: it hides the mounts and still runs the modules
+    inside the app, which is what a browser that needs LSPosed wants. The list is
+    one flag file per package in the work directory, so a change applies to the
+    next start of that app with no daemon call and no reboot.
+*   **The mount filter is structural, not name-based.** The clean namespace now
+    removes a mount if, and only if, it is inside the module tree: the mount's
+    root starts with `/adb/modules/` or `/data/adb/modules/`, or its mount point
+    is under `/data/adb/modules`. No source string is read and the active root
+    solution is never asked, so the same rule covers Magisk, KernelSU, APatch,
+    FolkPatch and anything that comes after them.
+*   **The loader's own mapping is hidden.** `/proc/self/maps` no longer shows
+    `libzygisk.so` or the work directory, and an app on the no-modules list arms
+    the unloader immediately instead of waiting for the first property read, so
+    the mapping disappears at the first thread the runtime creates.
+*   **Sockets no longer name the module.** The daemon and the monitor keep their
+    sockets in `/data/adb/.bridge` instead of the work directory, because
+    `/proc/net/unix` lists every socket path to any process that can read it and
+    procfs is not namespaced. Both sides fall back to the work directory when the
+    directory is missing.
+
 ## 1.0.3 - Ezzeldine Zygisk
 
 *   **The module description says Zygisk host.** The one user-facing string that

@@ -16,8 +16,6 @@ use std::io::Error;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::sync::OnceLock;
 
-use crate::root_impl;
-
 /// Represents the two types of mount namespaces the daemon manages.
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
 #[repr(u8)]
@@ -152,40 +150,20 @@ impl MountNamespaceManager {
         }
     }
 
-    /// Unmounts filesystems related to root solutions from the current mount namespace.
+    /// Unmounts the module tree from the current mount namespace.
+    ///
+    /// The decision is made by where a mount lives, never by the name its
+    /// source reports and never by asking which root solution is running, so the
+    /// rule is the same on every solution and every Android version.
+    /// `is_module_tree_mount` is the whole rule.
     fn clean_mount_namespace() -> Result<()> {
         let mount_infos = Process::myself()?.mountinfo()?;
         let mut unmount_targets: Vec<MountInfo> = Vec::new();
 
-        // The overlay source names used by the various root solutions: Magisk
-        // mounts with source "magisk", KernelSU with "KSU", and APatch (being
-        // KernelPatch based) may report "APatch" or "kpatch". Unmounting the
-        // union keeps the clean namespace pristine regardless of which root
-        // solution is active.
-        let root_sources: &[&str] = &["magisk", "KSU", "APatch", "kpatch"];
-
-        let ksu_module_source: Option<String> =
-            if matches!(root_impl::get(), root_impl::RootImpl::KernelSU) {
-                mount_infos
-                    .iter()
-                    .find(|info| info.mount_point.as_path().to_str() == Some("/data/adb/modules"))
-                    .and_then(|info| info.mount_source.clone())
-                    .filter(|source| source.starts_with("/dev/block/loop"))
-            } else {
-                None
-            };
-
         for info in mount_infos {
-            let path_str = info.mount_point.to_str().unwrap_or("");
-            let mount_source_str = info.mount_source.as_deref();
-
-            let should_unmount = info.root.starts_with("/adb/modules")
-                || path_str.starts_with("/data/adb/modules")
-                || (mount_source_str.is_some()
-                    && root_sources.contains(&mount_source_str.unwrap()))
-                || (ksu_module_source.is_some() && info.mount_source == ksu_module_source);
-
-            if should_unmount {
+            let root = info.root.to_str().unwrap_or("");
+            let mount_point = info.mount_point.to_str().unwrap_or("");
+            if is_module_tree_mount(root, mount_point) {
                 unmount_targets.push(info);
             }
         }
@@ -211,5 +189,97 @@ impl MountNamespaceManager {
 impl Default for MountNamespaceManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Whether a mountinfo entry belongs to the module tree.
+///
+/// The rule is structural and nothing else: a mount belongs to the module tree
+/// if the filesystem it exposes lives there (`root`), or if it is mounted on the
+/// module tree itself. The source string is never read and the active root
+/// solution is never asked, so the same two lines cover Magisk, KernelSU,
+/// APatch, FolkPatch and anything that comes after them.
+///
+/// `root` is the path inside the mounted filesystem. The modules live on /data,
+/// which is mounted at /data, so a bind mount of a module file reports it as
+/// /adb/modules/<id>/...; a filesystem mounted straight onto the module tree
+/// (a loop image, for instance) reports root "/" and is caught by its mount
+/// point instead.
+fn is_module_tree_mount(root: &str, mount_point: &str) -> bool {
+    /// True when `path` is `base` itself or something below it. The slash check
+    /// keeps /data/adb/modules_old from being read as the module tree.
+    fn under(path: &str, base: &str) -> bool {
+        path == base || path.strip_prefix(base).map_or(false, |rest| rest.starts_with('/'))
+    }
+
+    const MODULE_ROOTS: [&str; 2] = ["/adb/modules", "/data/adb/modules"];
+    const MODULE_TREE: &str = "/data/adb/modules";
+
+    MODULE_ROOTS.iter().any(|base| under(root, *base)) || under(mount_point, MODULE_TREE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_module_tree_mount;
+
+    /// Magisk: a module file bind-mounted over its target. /data is mounted at
+    /// /data, so the source path inside that filesystem is /adb/modules/<id>/...
+    #[test]
+    fn strips_a_magisk_bind_mount() {
+        assert!(is_module_tree_mount(
+            "/adb/modules/playintegrityfix/system/app/Box/Box.apk",
+            "/system/app/Box/Box.apk"
+        ));
+        assert!(is_module_tree_mount(
+            "/adb/modules/ezzzygisk/system/lib64/libzygisk.so",
+            "/system/lib64/libzygisk.so"
+        ));
+    }
+
+    /// An older-style bind mount taken from the module directory itself.
+    #[test]
+    fn strips_a_bind_mount_from_the_module_directory() {
+        assert!(is_module_tree_mount(
+            "/data/adb/modules/tricky_store/system/etc/security/keystore",
+            "/system/etc/security/keystore"
+        ));
+    }
+
+    /// KernelSU keeps the modules in a loop image and mounts it on the module
+    /// tree; that mount is the tree itself, whatever the loop is called.
+    #[test]
+    fn strips_the_loop_image_mounted_on_the_module_tree() {
+        assert!(is_module_tree_mount("/", "/data/adb/modules"));
+        assert!(is_module_tree_mount("/", "/data/adb/modules/ezzzygisk"));
+    }
+
+    /// A layered overlay on a system path whose lower layer is the module tree
+    /// looks exactly like a stock overlay from the outside: root "/", mount
+    /// point /system, the module path only in the options string. This rule
+    /// cannot tell the two apart, and it deliberately does not read the source
+    /// or the options to try. KernelSU and APatch produce this shape.
+    #[test]
+    fn keeps_an_overlay_that_names_the_module_tree_only_in_its_options() {
+        assert!(!is_module_tree_mount("/", "/system"));
+        assert!(!is_module_tree_mount("/", "/vendor"));
+    }
+
+    /// The root solution's own mounts are not the module tree and must survive:
+    /// a magisk-sourced tmpfs on /debug_ramdisk, /sbin, and the root mount.
+    #[test]
+    fn keeps_every_mount_outside_the_module_tree() {
+        assert!(!is_module_tree_mount("/", "/debug_ramdisk"));
+        assert!(!is_module_tree_mount("/", "/sbin"));
+        assert!(!is_module_tree_mount("/", "/"));
+        assert!(!is_module_tree_mount("/", "/data"));
+        assert!(!is_module_tree_mount("/", "/data/adb"));
+        assert!(!is_module_tree_mount("/", "/data/adb/magisk"));
+    }
+
+    /// Paths that merely start with the same letters are not the module tree.
+    #[test]
+    fn keeps_lookalike_paths() {
+        assert!(!is_module_tree_mount("/", "/data/adb/modules_old"));
+        assert!(!is_module_tree_mount("/adb/modules_backup/x", "/system/x"));
     }
 }
