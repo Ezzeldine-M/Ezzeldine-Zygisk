@@ -3,6 +3,7 @@ import IconArticle from "~icons/material-symbols/article";
 import IconBlock from "~icons/material-symbols/block";
 import IconFunctions from "~icons/material-symbols/functions";
 import IconHome from "~icons/material-symbols/home";
+import IconInfo from "~icons/material-symbols/info";
 import IconRefresh from "~icons/material-symbols/refresh";
 import IconSettings from "~icons/material-symbols/settings";
 import IconWidgets from "~icons/material-symbols/widgets";
@@ -198,6 +199,32 @@ export function App(): React.JSX.Element {
 					</IconButton>
 				}
 			/>
+
+			{/*
+			 * The module stands down when the root manager's built-in Zygisk is
+			 * on, and until now it did that silently: the screens looked normal
+			 * while nothing was loaded. This says it, on every page, because a
+			 * user who turned the built-in on has no other way to know.
+			 */}
+			{snapshot.state?.keys.builtin_zygisk === "1" ? (
+				<div
+					role="status"
+					className="mx-4 mb-3 flex gap-3 rounded-onx-lg border border-onx-hairline-strong bg-onx-container p-3"
+				>
+					<Icon as={IconInfo} size="md" className="mt-0.5 shrink-0 text-onx-on" />
+					<span className="flex min-w-0 flex-col gap-1">
+						<span className="text-onx-body-strong text-onx-on">
+							{tr("builtin_title", "Built-in Zygisk is on")}
+						</span>
+						<span className="text-onx-caption text-onx-muted">
+							{tr(
+								"builtin_body",
+								"This module is standing down: the root manager is driving zygote, so nothing of it is loaded and none of your modules run. Turn Zygisk off in Magisk, reboot, and this module takes over.",
+							)}
+						</span>
+					</span>
+				</div>
+			) : null}
 
 			<main className="flex-1 pb-6">
 				{page === 0 ? <StatusView snapshot={snapshot} /> : null}

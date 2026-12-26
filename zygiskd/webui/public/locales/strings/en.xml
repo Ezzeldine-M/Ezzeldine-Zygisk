@@ -98,4 +98,6 @@
 	<string name="no_modules_added">&quot;%s&quot; now gets no modules. It applies the next time the app starts.</string>
 	<string name="no_modules_removed">&quot;%s&quot; gets modules again the next time it starts.</string>
 	<string name="no_modules_note">A switch applies to the next start of that app, and only to that app. It does not uninstall anything, and it cannot reload an app that is already running.</string>
+	<string name="builtin_title">Built-in Zygisk is on</string>
+	<string name="builtin_body">This module is standing down: the root manager is driving zygote, so nothing of it is loaded and none of your modules run. Turn Zygisk off in Magisk, reboot, and this module takes over.</string>
 </resources>

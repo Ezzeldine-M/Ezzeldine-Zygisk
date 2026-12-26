@@ -9,6 +9,8 @@ export interface StatusKeys {
 	z32?: string;
 	daemon?: string;
 	hotplug?: string;
+	/** "1" when the root manager's built-in Zygisk is on, which stands this module down. */
+	builtin_zygisk?: string;
 	workdir?: string;
 	[key: string]: string | undefined;
 }

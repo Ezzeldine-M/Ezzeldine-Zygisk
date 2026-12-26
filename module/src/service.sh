@@ -25,9 +25,43 @@ ezz_log() {
 ezz_log "---- boot: service (late_start) start (pid $$) ----"
 ezz_log "env: ZYGISK_ENABLED=${ZYGISK_ENABLED:-<unset>} MAGISK_VER_CODE=${MAGISK_VER_CODE:-<unset>} KSU=${KSU:-<unset>} API=${API:-<unset>} ARCH=${ARCH:-<unset>}"
 
-if [ "$ZYGISK_ENABLED" = "1" ]; then
-  ezz_log "built-in Zygisk is enabled (ZYGISK_ENABLED=1): standing down, Magisk already drives zygote"
-  exit 0
+# The built-in Zygisk state, read from the root manager's own settings.
+#
+# Magisk drives zygote itself when its built-in Zygisk is on, and running this
+# ptrace runtime on top of that would inject twice, so the module stands down.
+# The authority for that is the setting in magisk.db, which is the same thing
+# the manager app reads, and not ZYGISK_ENABLED in the environment: that
+# variable is what Magisk exports to module scripts when the built-in is on, but
+# it can also be inherited from a process that set it, which is exactly how the
+# module once stood down with the built-in off. KernelSU and APatch have no
+# built-in Zygisk at all.
+#
+# Prints 1 or 0, and fails when the setting cannot be read: the caller then runs
+# the module rather than guessing.
+ezz_builtin_zygisk() {
+  if [ -n "$KSU" ] || [ -n "$APATCH" ]; then
+    echo 0
+    return 0
+  fi
+  _ezz_magisk=$(command -v magisk 2>/dev/null)
+  [ -n "$_ezz_magisk" ] || _ezz_magisk=/data/adb/magisk/magisk
+  [ -x "$_ezz_magisk" ] || return 1
+  _ezz_value=$("$_ezz_magisk" --sqlite "SELECT value FROM settings WHERE key='zygisk'" 2>/dev/null |
+    sed -n 's/^value=//p' | head -n 1)
+  case "$_ezz_value" in
+    1) echo 1 ;;
+    *) echo 0 ;;
+  esac
+}
+
+if _ezz_builtin=$(ezz_builtin_zygisk); then
+  if [ "$_ezz_builtin" = "1" ]; then
+    ezz_log "built-in Zygisk is enabled in the root manager's settings: standing down, the manager drives zygote"
+    exit 0
+  fi
+  ezz_log "built-in Zygisk is off in the root manager's settings: this module runs"
+else
+  ezz_log "WARN: could not read the built-in Zygisk setting; running this module anyway"
 fi
 
 # ── Boot-loop fail-safe: health witness ───────────────────────────────────────

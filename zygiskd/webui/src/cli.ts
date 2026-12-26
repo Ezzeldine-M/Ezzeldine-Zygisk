@@ -83,6 +83,19 @@ export const STATUS_SCRIPT = [
 	// Hot-plug master switch: off (WORKDIR/hotplug_off present) means the
 	// Modules tab only lists modules instead of offering a switch per module.
 	'echo "hotplug=$([ -f "$W/hotplug_off" ] && echo 0 || echo 1)"',
+	// Built-in Zygisk state, read from the root manager's own settings, the same
+	// thing the manager app reads. The module stands down when it is on, and the
+	// banner explains why nothing of it is running. KernelSU and APatch have no
+	// built-in Zygisk, so this stays 0 there.
+	'bi=0',
+	'if [ "$r" = Magisk ]; then',
+	'  mbin=$(command -v magisk 2>/dev/null); [ -n "$mbin" ] || mbin=/data/adb/magisk/magisk',
+	'  if [ -x "$mbin" ]; then',
+	"    bv=$(\"$mbin\" --sqlite \"SELECT value FROM settings WHERE key='zygisk'\" 2>/dev/null | sed -n 's/^value=//p' | head -n1)",
+	'    [ "$bv" = "1" ] && bi=1',
+	'  fi',
+	'fi',
+	'echo "builtin_zygisk=$bi"',
 	'echo "@@monitor"',
 	'cat "$W/module.prop" 2>/dev/null | head -c 600; echo',
 	'echo "@@modules"',

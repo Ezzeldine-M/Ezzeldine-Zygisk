@@ -473,8 +473,12 @@ void ZygiskContext::app_specialize_post() {
     }
 
     if ((info_flags & PROCESS_IS_MANAGER) == PROCESS_IS_MANAGER) {
-        LOGI("current uid %d is manager!", args.app->uid);
-        setenv("ZYGISK_ENABLED", "1", 1);
+        // The manager is recognized, but nothing is exported into it. This used
+        // to setenv ZYGISK_ENABLED=1 here, which is Magisk's own "the built-in
+        // Zygisk is running" variable: the manager app and every child it
+        // spawned then believed the built-in was on while it was off, and the
+        // module's own scripts stood down on that same variable.
+        LOGI("current uid %d is the root manager", args.app->uid);
     }
 
     // Cleanups
