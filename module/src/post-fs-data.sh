@@ -50,6 +50,19 @@ ezz_log "cwd: $(pwd 2>/dev/null) · magisk: $(command -v magisk 2>/dev/null || e
 #
 # Prints 1 or 0, and fails when the setting cannot be read: the caller then runs
 # the module rather than guessing.
+#
+# Nothing in this stage may wait forever. post-fs-data runs before Android
+# starts its boot animation, so a command that never returns is a phone that
+# never boots: every external call below is capped, and the module carries on
+# with its best guess when the cap is hit.
+ezz_bounded() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 5 "$@"
+  else
+    "$@"
+  fi
+}
+
 ezz_builtin_zygisk() {
   if [ -n "$KSU" ] || [ -n "$APATCH" ]; then
     echo 0
@@ -58,7 +71,7 @@ ezz_builtin_zygisk() {
   _ezz_magisk=$(command -v magisk 2>/dev/null)
   [ -n "$_ezz_magisk" ] || _ezz_magisk=/data/adb/magisk/magisk
   [ -x "$_ezz_magisk" ] || return 1
-  _ezz_value=$("$_ezz_magisk" --sqlite "SELECT value FROM settings WHERE key='zygisk'" 2>/dev/null |
+  _ezz_value=$(ezz_bounded "$_ezz_magisk" --sqlite "SELECT value FROM settings WHERE key='zygisk'" 2>/dev/null |
     sed -n 's/^value=//p' | head -n 1)
   case "$_ezz_value" in
     1) echo 1 ;;
@@ -93,7 +106,7 @@ if [ -z "$KSU" ] && [ -z "$APATCH" ] && [ -f "$MODDIR/sepolicy.rule" ]; then
   _magiskpolicy=$(command -v magiskpolicy 2>/dev/null)
   [ -n "$_magiskpolicy" ] || _magiskpolicy=/data/adb/magisk/magiskpolicy
   if [ -x "$_magiskpolicy" ]; then
-    if "$_magiskpolicy" --live --apply "$MODDIR/sepolicy.rule" >>"$EZZ_LOG" 2>&1; then
+    if ezz_bounded "$_magiskpolicy" --live --apply "$MODDIR/sepolicy.rule" >>"$EZZ_LOG" 2>&1; then
       ezz_log "applied sepolicy.rule to the live policy"
     else
       ezz_log "WARN: magiskpolicy --live --apply sepolicy.rule failed; the injection will not be able to read its library"
@@ -107,20 +120,14 @@ fi
 
 cd "$MODDIR" 2>/dev/null || ezz_log "WARN: cannot cd to $MODDIR"
 
-if [ "$(command -v magisk 2>/dev/null)" ]; then
-  for file in ../*; do
-    if [ -d "$file" ] && [ -d "$file/zygisk" ] && ! [ -f "$file/disable" ]; then
-      if [ -f "$file/post-fs-data.sh" ]; then
-        cd "$file"
-        ezz_log "mirroring post-fs-data.sh of $(basename "$file")"
-        sh "$(realpath ./post-fs-data.sh)" >>"$EZZ_LOG" 2>&1
-        cd "$MODDIR"
-      fi
-    fi
-  done
-else
-  ezz_log "no 'magisk' in PATH: skipping the classic-module post-fs-data mirror"
-fi
+# Other Zygisk modules' post-fs-data.sh scripts are deliberately NOT run here.
+# Magisk runs every module's own post-fs-data.sh already, whatever the built-in
+# Zygisk is set to, so calling them from this script ran each of them a second
+# time, inside this stage, with this environment: two copies of a script that
+# expects to run once is how a module that starts a daemon, waits for a socket
+# or locks a file stalls the boot. It also put third-party code with no time
+# limit in the one stage that must always finish. The scripts run once, from
+# Magisk, as they are meant to.
 
 ezz_log "entering the shared bootstrap (zygisk-init.sh)"
 

@@ -144,6 +144,16 @@ impl MountNamespaceManager {
                     unsafe {
                         rustix_thread::unshare_unsafe(rustix_thread::UnshareFlags::NEWNS).unwrap();
                     }
+                    // A fresh namespace inherits the propagation flags of the one
+                    // it was cloned from, and Android's init marks part of its
+                    // mount tree shared. Without this, an unmount below is
+                    // broadcast to every peer of that shared mount, the live
+                    // system included: stripping the root solution's mounts here
+                    // would strip them from the running device and take the boot
+                    // down with it. Making the whole tree private first keeps
+                    // every unmount inside this namespace, which is the only
+                    // thing a namespace used for hiding may touch.
+                    Self::make_mount_namespace_private();
                     // Unmount everything this level removes.
                     Self::clean_mount_namespace(level).unwrap();
                 }
@@ -184,6 +194,35 @@ impl MountNamespaceManager {
                 Ok(raw_fd)
             }
             _ => bail!(Error::last_os_error()),
+        }
+    }
+
+    /// Makes the current mount namespace private, recursively.
+    ///
+    /// Called right after `unshare(CLONE_NEWNS)` and before anything is
+    /// unmounted. Without it the new namespace keeps the propagation flags of
+    /// the one it was cloned from, and an unmount on a shared mount is a
+    /// propagation event: it reaches every peer, the live system included. That
+    /// is how a namespace built for hiding can unmount the root solution out
+    /// from under a running device.
+    fn make_mount_namespace_private() {
+        let root = CString::new("/").unwrap();
+        let rc = unsafe {
+            libc::mount(
+                std::ptr::null(),
+                root.as_ptr(),
+                std::ptr::null(),
+                libc::MS_REC | libc::MS_PRIVATE,
+                std::ptr::null(),
+            )
+        };
+        if rc == -1 {
+            // Not fatal: the unmounts below still happen, they are just no
+            // longer guaranteed to stay inside this namespace.
+            error!(
+                "could not make the mount namespace private: {}",
+                Error::last_os_error()
+            );
         }
     }
 

@@ -82,6 +82,35 @@ void send_control_command(Command cmd) {
 
 // --- Command Handler Declarations ---
 
+namespace {
+
+/// The zygote this process is about to attach to.
+///
+/// The monitor freezes zygote with SIGSTOP, detaches, and forks this process to
+/// do the injection. A zygote left frozen means no system_server and no boot, so
+/// any exit that can be caught resumes it before the process dies. A SIGKILL
+/// cannot be caught, which is why the monitor also resumes it on the failure
+/// path in handle_trace below.
+pid_t g_traced_zygote = -1;
+
+void resume_zygote_and_die(int sig) {
+    if (g_traced_zygote > 0) {
+        kill(g_traced_zygote, SIGCONT);
+        g_traced_zygote = -1;
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void arm_zygote_resume_guard(pid_t pid) {
+    g_traced_zygote = pid;
+    for (const int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) {
+        signal(sig, resume_zygote_and_die);
+    }
+}
+
+}  // namespace
+
 static void print_usage(const char *tool_name);
 static int handle_monitor();
 static int handle_trace(int argc, char **argv);
@@ -169,6 +198,13 @@ static int handle_trace(int argc, char **argv) {
     }
     pid_t pid = static_cast<pid_t>(pid_val);
     printf("preparing to trace PID: %d\n", pid);
+
+    // The monitor froze this zygote with SIGSTOP before handing it over. If this
+    // process goes away without resuming it, zygote stays stopped for good: init
+    // never reaches `on boot`, the boot animation never starts, and the phone
+    // sits on the boot logo until someone force-reboots it. Every exit this
+    // process can catch resumes it first.
+    arm_zygote_resume_guard(pid);
 
     // Handle optional --restart flag.
     if (argc >= 4 && argv[3] == "--restart"sv) {

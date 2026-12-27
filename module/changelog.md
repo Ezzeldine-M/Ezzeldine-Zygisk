@@ -4,6 +4,26 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **The boot can no longer hang on the logo.** Three ways the module could stop
+    a boot were found and closed. First, a clean namespace was built with
+    `unshare(CLONE_NEWNS)` and then unmounted into, without first making the tree
+    private: a fresh namespace inherits the propagation flags of the one it was
+    cloned from, and Android's init marks part of its tree shared, so an unmount
+    inside the copy is a propagation event that reaches the live system. The
+    namespace is now made recursively private before anything is unmounted, so
+    every unmount stays inside it. Second, `post-fs-data.sh` ran the
+    `post-fs-data.sh` of every other Zygisk module in the module directory,
+    synchronously and with no time limit, in the one stage that must always
+    finish and that Magisk already runs those scripts in: a script that waits for
+    a socket, starts a daemon or locks a file stalled the whole boot on its
+    second run. That mirror is gone, and the two commands this stage does run
+    (`magisk --sqlite` and `magiskpolicy --live --apply`) are capped at five
+    seconds each. Third, the monitor freezes zygote with SIGSTOP before handing
+    it to the injector, so an injector that died without resuming it left zygote
+    stopped for good: the tracer now resumes zygote on every exit it can catch,
+    including a crash, and the monitor logs when it seizes init so the log says
+    how far a boot got.
+
 *   **A no-modules app no longer sees the root at all.** An app on the "no
     modules" list used to get no injection and no module mounts, which is what
     it needs, but its `/proc/self/mountinfo` still listed the root solution's own

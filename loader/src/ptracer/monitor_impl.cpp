@@ -485,6 +485,9 @@ bool AppMonitor::SigChldHandler::Init() {
         signal_fd_ = -1;
         return false;
     }
+    // A marker in the log for how far startup got. Without it, "the phone hangs
+    // at the logo" and "the monitor never started" read the same from the log.
+    LOGI("tracing init: PTRACE_SEIZE(1) ok, watching for zygote forks");
     return true;
 }
 
