@@ -9,7 +9,7 @@
 export const MODULE_NAME = "Ezzeldine Zygisk";
 
 /**
- * The module authors, in credit order.
+ * The module author, in credit order.
  *
  * Proper nouns, so not translation keys — the same reason MODULE_NAME is not
  * one. These are the strings the module credits carry, and they read the same

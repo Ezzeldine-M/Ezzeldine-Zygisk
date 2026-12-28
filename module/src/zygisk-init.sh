@@ -190,11 +190,11 @@ ezz_start_monitor() {
   _starts=$((_starts + 1))
   echo "$_starts" > "$_starts_file" 2>/dev/null
 
-  # Which ABIs this install carries. An arm64 install ships the 64-bit runtime
-  # only, because handing zygote_secondary to the 32-bit tracer crashed it and
-  # kept the device on the logo. With 32=no the monitor disables that ABI at
-  # startup and leaves the 32-bit zygote completely alone; this line is how a
-  # log shows which runtime is actually running.
+  # Which ABIs this install carries. One monitor serves both: a 64-bit device
+  # runs a 32-bit zygote (pid "zygote") as well as zygote64 whenever it has
+  # 32-bit apps, and only one process can ptrace init, so the 64-bit monitor
+  # hands off both. Seeing "32=no" here explains a 32-bit zygote that is never
+  # injected without any other symptom.
   _abi64=no
   [ -f "$MODDIR/bin/zygisk-ptrace64" ] && _abi64=yes
   _abi32=no

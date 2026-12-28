@@ -61,19 +61,23 @@ stay as they were written.
     rather than a read: a supercall or a patched syscall table cannot be hidden
     from userspace, and this build does not pretend otherwise.
 
-*   **64-bit only on arm64, because the 32-bit hand-off killed the device.**
-    Tombstones from a hung boot named the 32-bit zygote: two crashes of
-    `/system/bin/app_process32` (`zygote_secondary`), both `SIGSEGV` on a null
-    call right after `__libc_init`, about a second after the process started.
-    The monitor had handed that zygote to the 32-bit tracer, the trace failed,
-    the zygote was left running, and it then died on the corrupted state init
-    respawned it into, over and over, which is what kept the phone on the logo.
-    The arm64 install now ships the 64-bit runtime only. The monitor already
-    serves exactly the ABIs whose tracer is installed, so with
-    `./bin/zygisk-ptrace32` absent, abi 32 is disabled at startup: that zygote
-    is never handed over, never frozen and never injected, and it boots like the
-    stock one. 64-bit apps keep the full runtime; 32-bit apps get no Zygisk
-    modules, so no LSPosed hooks in them.
+*   **32-bit is back: both runtimes ship, and one monitor serves both.** The
+    arm64 install carries the 32-bit tracer again, so `zygote_secondary` is
+    handed over and 32-bit apps get modules, the way the fork shipped in 1.0.x
+    and the way OnyxZygisk itself ships. A previous build dropped the 32-bit
+    runtime after a hung boot: two crashes of `/system/bin/app_process32`
+    (`zygote_secondary`), both `SIGSEGV` on a null call right after
+    `__libc_init`, about a second after the process started. The most likely
+    cause of that is already fixed in this tree, and it was fixed upstream in
+    v1.0.5-368 for the same symptom: the tracer backs the target's registers up
+    before it touches anything and, on every failure path, restores them with
+    the real entry point in `IP` before it detaches, so a trace that fails
+    leaves a zygote that resumes where it was instead of one that jumps to the
+    deliberately-invalid hijack address and dies on the next instruction. That
+    restore was already here, so nothing had to be ported for it. What is not
+    claimed: the 32-bit crash was never reproduced under a debugger, so if a
+    32-bit zygote still dies the log and the tombstone will name it, and the
+    previous build's 64-bit-only zip stays downloadable from the release.
 
 *   **One list decides the hiding, and it is the root manager's own.** The
     WebUI's "Apps" tab and its "no modules" list are gone, along with the flag

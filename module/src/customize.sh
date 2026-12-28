@@ -179,18 +179,22 @@ elif [ "$ARCH" = "arm64" ]; then
   extract "$ZIPFILE" 'lib/arm64-v8a/libzygisk.so' "$MODPATH/lib64" true
   extract "$ZIPFILE" 'lib/arm64-v8a/libzygisk_ptrace.so' "$MODPATH/bin" true
   mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace64"
-  # 64-bit only on arm64, on purpose. A 64-bit device still runs a 32-bit
-  # zygote (pid "zygote", /system/bin/app_process32) whenever it has 32-bit
-  # apps, and that zygote is where this module killed a device: handing
-  # zygote_secondary to the 32-bit tracer crashed it with a null call right
-  # after __libc_init, init respawned it, it crashed again, and the boot never
-  # reached the UI. The 32-bit runtime is therefore not installed, so
-  # ./bin/zygisk-ptrace32 does not exist, the monitor's own startup check sees
-  # it missing and disables that ABI: zygote_secondary is never handed over,
-  # never frozen, never injected and never given a daemon, and it boots exactly
-  # as the stock one does. The cost is that 32-bit apps get no Zygisk modules
-  # (no LSPosed hooks in them); every 64-bit app is unaffected.
-  ui_print "- 64-bit only: the 32-bit runtime is not installed (zygote_secondary is left alone)"
+  # A 64-bit device still runs a 32-bit zygote (pid "zygote",
+  # /system/bin/app_process32) whenever it has 32-bit apps, so the 32-bit
+  # runtime ships too and the single monitor serves both ABIs. This is the
+  # shape the fork shipped in 1.0.x before the 64-bit-only experiment, and it
+  # is what OnyxZygisk itself ships: with ./bin/zygisk-ptrace32 present the
+  # monitor's startup check enables abi 32, and zygote_secondary is handed over
+  # and traced like zygote64. An install that carried only the 64-bit tracer
+  # used to be the workaround for a 32-bit hand-off that crashed this device;
+  # the crash is a bug in the trace, not a reason to leave 32-bit apps without
+  # modules, so both tracers are back.
+  ui_print "- Extracting arm 32-bit runtime"
+  extract "$ZIPFILE" 'bin/armeabi-v7a/zygiskd' "$MODPATH/bin" true
+  mv "$MODPATH/bin/zygiskd" "$MODPATH/bin/zygiskd32"
+  extract "$ZIPFILE" 'lib/armeabi-v7a/libzygisk.so' "$MODPATH/lib" true
+  extract "$ZIPFILE" 'lib/armeabi-v7a/libzygisk_ptrace.so' "$MODPATH/bin" true
+  mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace32"
 fi
 
 ui_print "- Setting permissions"

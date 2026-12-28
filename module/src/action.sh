@@ -24,7 +24,7 @@ printf '├─ Module\n'
 print_row "Name" "$(read_prop name)"
 print_row "Version" "$(read_prop version)"
 print_row "Module ID" "$(read_prop id)"
-print_row "Authors" "$(read_prop author)"
+print_row "Author" "$(read_prop author)"
 printf '├─ Runtime\n'
 
 if [ ! -f "$LIVE_PROP" ]; then

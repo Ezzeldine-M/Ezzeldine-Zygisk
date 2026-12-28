@@ -153,7 +153,7 @@ export function SettingsView({
 					</div>
 					<div className="flex flex-col gap-1">
 						<span className="text-onx-caption text-onx-muted">
-							{tr("settings_authors", "Authors")}
+							{tr("settings_authors", "Author")}
 						</span>
 						<span className="text-onx-body-strong text-onx-on">
 							{MODULE_AUTHORS.join(" · ")}

@@ -83,7 +83,7 @@
 	<string name="settings_hotplug_summary">Off: the module list is read-only. On: every module gets a switch</string>
 	<string name="settings_hotplug_note">Off: the Modules tab only lists the installed modules. On: every module row gets a switch that stops it loading into processes started from then on, with no reboot.</string>
 	<string name="settings_about_section">About</string>
-	<string name="settings_authors">Authors</string>
+	<string name="settings_authors">Author</string>
 	<string name="settings_about_text">A Zygisk implementation via ptrace, with FN (Functional Node) modules. A fork of OnyxZygisk.</string>
 	<string name="builtin_title">Built-in Zygisk is on</string>
 	<string name="builtin_body">This module is standing down: the root manager is driving zygote, so nothing of it is loaded and none of your modules run. Turn Zygisk off in Magisk, reboot, and this module takes over.</string>

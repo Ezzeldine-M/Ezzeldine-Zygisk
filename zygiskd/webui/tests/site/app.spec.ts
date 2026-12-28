@@ -263,10 +263,10 @@ test.describe("settings", () => {
 			.toBeLessThan(before);
 	});
 
-	test("credits the module authors", async ({ page }) => {
+	test("credits the module author", async ({ page }) => {
 		await page.goto("/");
 		await gotoPage(page, "Settings");
-		await expect(main(page).getByText("Authors")).toBeVisible();
+		await expect(main(page).getByText("Author")).toBeVisible();
 		await expect(
 			main(page).getByText("Ezzeldine", { exact: true }),
 		).toBeVisible();

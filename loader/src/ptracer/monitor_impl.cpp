@@ -86,12 +86,10 @@ AppMonitor::AppMonitor()
       zygote32_(*this, false),
       managers_{&zygote64_, &zygote32_},
       tracing_state_(TRACING) {
-    // Serve every ABI whose tracer was installed for this device, and only
-    // those. The installer decides: an arm64 install ships the 64-bit tracer
-    // alone, so ./bin/zygisk-ptrace32 is missing, this check disables abi 32,
-    // and zygote_secondary is never handed over, frozen or injected at all.
-    // A device that carries both tracers still gets one monitor for both,
-    // because only one process can trace init.
+    // Serve every ABI whose tracer was installed for this device. On arm64
+    // that is both of them: a 64-bit device still runs a 32-bit zygote (pid
+    // "zygote" next to "zygote64") whenever it has 32-bit apps, and one
+    // monitor process handles both because only one process can trace init.
     for (auto *manager : managers_) {
         const bool present = access(manager->tracer_path(), X_OK) == 0;
         manager->set_enabled(present);
