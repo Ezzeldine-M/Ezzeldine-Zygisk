@@ -21,17 +21,19 @@ use std::sync::OnceLock;
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
 #[repr(u8)]
 pub enum MountNamespace {
-    /// The clean namespace a denylisted app gets: the module tree is gone, the
-    /// root solution's own mounts stay, because the root has to keep working
-    /// inside that process.
+    /// The narrow clean namespace: the module tree is gone, the root solution's
+    /// own mounts stay. Nothing requests it as a policy any more (a denylisted
+    /// app gets the strict one below); the loader asks for it only as a
+    /// fallback, when the strict namespace could not be cached, so a denylisted
+    /// app at least loses the module mounts instead of seeing everything.
     Clean,
     /// The root namespace of the system, as seen by Zygote.
     Root,
-    /// The clean namespace an app on the no-modules list gets: the module tree
-    /// is gone, and so is everything the root solution itself mounted. Nothing
-    /// of ours runs in that process, so nothing of the solution has to survive
-    /// in it either, and its mount table is the last thing a detector inside
-    /// the app can still read.
+    /// The clean namespace a denylisted app gets: the module tree is gone, and
+    /// so is everything the root solution itself mounted. That is what the
+    /// root manager's own per-app hiding list means here: the app keeps the
+    /// modules (LSPosed and the rest are still injected into it) and loses every
+    /// mount that could tell it the phone is rooted.
     CleanStrict,
 }
 
@@ -51,11 +53,11 @@ impl MountNamespace {
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
 pub enum CleanLevel {
     /// The module tree only. Structural: no source string is read, no root
-    /// solution is named. This is what a denylisted app gets, where modules
-    /// keep running and the root stays usable.
+    /// solution is named. Only used by the fallback namespace, when the strict
+    /// one could not be cached.
     ModuleTree,
-    /// The module tree plus the root solution's own mounts. Used only for the
-    /// no-modules list, where the process gets no injection at all.
+    /// The module tree plus the root solution's own mounts. This is what a
+    /// denylisted app gets.
     RootSolution,
 }
 
@@ -235,7 +237,7 @@ impl MountNamespaceManager {
     /// rule.
     ///
     /// `CleanLevel::RootSolution` adds the root solution's own mounts on top,
-    /// for the no-modules list only. The generic part of that rule is still
+    /// which is what a denylisted app gets. The generic part of that rule is still
     /// structural and covers any solution: a mount taken from anywhere inside
     /// `/data/adb`, mounted anywhere inside it, or an overlay whose options name
     /// it, is the solution's, whatever it calls itself. The well-known points
@@ -373,9 +375,9 @@ const ROOT_SOLUTION_SOURCES: [&str; 6] =
 
 /// Whether a mountinfo entry is one the root solution put there itself.
 ///
-/// Only the no-modules list uses this: a process that gets no injection has no
-/// reason to see the root at all, and its own mount table is the last place a
-/// detector inside it can still look.
+/// A denylisted app gets this on top of the module tree rule: the modules still
+/// run in it, but its own mount table is the last place a detector inside it can
+/// still look, so the root solution's mounts go too.
 ///
 /// Most of the rule is structural, so an unknown solution is still covered:
 /// anything mounted from inside `/data/adb` (the bind mounts of modules and of
@@ -526,7 +528,7 @@ mod tests {
         assert!(!is_module_tree_mount("/adb/modules_backup/x", "/system/x"));
     }
 
-    // --- The no-modules namespace: the root solution's own mounts go too ---
+    // --- The strict namespace: the root solution's own mounts go too ---
 
     use super::belongs_to_root_solution;
     use std::collections::HashMap;
@@ -535,7 +537,7 @@ mod tests {
         HashMap::new()
     }
 
-    /// Magisk's tmpfs mounts are what a no-modules app could still read: the
+    /// Magisk's tmpfs mounts are what a denylisted app could still read: the
     /// source string says "magisk" and nothing stock lives at these points.
     #[test]
     fn strips_magisk_tmpfs_mounts() {
@@ -616,7 +618,7 @@ mod tests {
         ));
     }
 
-    /// The exact shape seen on a Magisk device from inside a no-modules app:
+    /// The exact shape seen on a Magisk device from inside a denylisted app:
     /// five tmpfs mounts, all with source "magisk", none of them at a path the
     /// module tree rule reaches.
     #[test]

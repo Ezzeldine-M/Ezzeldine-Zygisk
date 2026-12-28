@@ -9,7 +9,6 @@ mod apatch;
 mod kernelsu;
 mod magisk;
 
-use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 /// Represents the detected root solution on the system.
@@ -80,6 +79,33 @@ pub fn setup() {
         .set(detect_root())
         .expect("setup() should only be called once");
 
+    // Per-app hiding is the root manager's decision, and every manager keeps it
+    // somewhere different. Say once, at startup, which list is being read, and
+    // say it just as clearly when there is none: a device whose root manager is
+    // unknown keeps working, it simply has no per-app hiding, and that must
+    // never be mistaken for a failure to boot or for a reason to stand down.
+    match get() {
+        RootImpl::Magisk => log::info!(
+            "per-app hiding list: Magisk denylist (magisk --sqlite, denylist table)"
+        ),
+        RootImpl::KernelSU => log::info!(
+            "per-app hiding list: KernelSU per-app umount-modules (kernel driver query)"
+        ),
+        RootImpl::APatch => log::info!(
+            "per-app hiding list: APatch package_config exclude column ({})",
+            apatch::CONFIG_FILE
+        ),
+        RootImpl::None => log::warn!(
+            "no supported root manager detected: running with no per-app hiding list"
+        ),
+        RootImpl::TooOld => log::warn!(
+            "the root manager is older than this module supports: running with no per-app hiding list"
+        ),
+        RootImpl::Multiple => log::warn!(
+            "more than one root manager answered: running with no per-app hiding list"
+        ),
+    }
+
     // Resolve the manager identity once, at startup: it decides whether the
     // root manager itself is exempt from mount hiding, so it must be settled
     // before the first app launch and its failure must be visible in the log.
@@ -126,30 +152,6 @@ pub fn uid_is_manager(uid: i32) -> bool {
         RootImpl::Magisk => magisk::uid_is_manager(uid),
         _ => false,
     }
-}
-
-/// The package names a UID owns, as `pm` reports them.
-///
-/// A shared UID can own more than one package, so the whole list is returned
-/// rather than the first line: the WebUI's lists are keyed by package name and
-/// any match counts. An empty result means the lookup itself failed, which must
-/// never be read as "this app is not listed".
-pub fn package_names_for_uid(uid: i32) -> Vec<String> {
-    let uid_arg = uid.to_string();
-    let output = Command::new("pm")
-        .args(["list", "packages", "--uid", uid_arg.as_str()])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output();
-    let Ok(output) = output else {
-        return Vec::new();
-    };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("package:"))
-        .map(|entry| entry.split(' ').next().unwrap_or(entry).trim().to_string())
-        .filter(|name| !name.is_empty())
-        .collect()
 }
 
 // --- WebUI-facing pass-throughs (APatch) ---

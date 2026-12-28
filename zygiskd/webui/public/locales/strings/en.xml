@@ -2,7 +2,6 @@
 <resources>
 	<string name="nav_status">Status</string>
 	<string name="nav_modules">Modules</string>
-	<string name="nav_apps">Apps</string>
 	<string name="nav_fn">FN</string>
 	<string name="nav_logs">Logs</string>
 	<string name="nav_settings">Settings</string>
@@ -86,18 +85,6 @@
 	<string name="settings_about_section">About</string>
 	<string name="settings_authors">Authors</string>
 	<string name="settings_about_text">A Zygisk implementation via ptrace, with FN (Functional Node) modules. A fork of OnyxZygisk.</string>
-	<string name="no_modules_section">Apps with no modules</string>
-	<string name="no_modules_intro">An app on this list gets no Zygisk module at all: nothing is loaded into it, it sees no module mounts, and the root manager&apos;s own mounts are hidden from it as well, so its mount table reads like a phone without root. Use it for banking, payment and root-checking apps, and for games that crash. The root manager&apos;s own denylist is separate: it hides the mounts and still runs the modules inside the app.</string>
-	<string name="no_modules_search">Search apps</string>
-	<string name="no_modules_clear_search">Clear search</string>
-	<string name="no_modules_count">%1$s of %2$s apps listed</string>
-	<string name="no_modules_switch">No modules</string>
-	<string name="no_modules_loading">Reading the installed apps</string>
-	<string name="no_modules_empty">No installed app was found.</string>
-	<string name="no_modules_no_match">No app matches that search.</string>
-	<string name="no_modules_added">&quot;%s&quot; now gets no modules. It applies the next time the app starts.</string>
-	<string name="no_modules_removed">&quot;%s&quot; gets modules again the next time it starts.</string>
-	<string name="no_modules_note">A switch applies to the next start of that app, and only to that app. It does not uninstall anything, and it cannot reload an app that is already running.</string>
 	<string name="builtin_title">Built-in Zygisk is on</string>
 	<string name="builtin_body">This module is standing down: the root manager is driving zygote, so nothing of it is loaded and none of your modules run. Turn Zygisk off in Magisk, reboot, and this module takes over.</string>
 </resources>

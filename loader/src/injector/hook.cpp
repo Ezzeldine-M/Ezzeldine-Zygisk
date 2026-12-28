@@ -126,12 +126,14 @@ DCL_HOOK_FUNC(ssize_t, read, int fd, void *buf, size_t count) {
 // namespace. Zygote is never unmounted, so every other process simply inherits
 // zygote's mounts and needs no work here.
 //
-// Two namespaces, two promises. An app on the root manager's denylist keeps the
-// narrow one: the module tree goes, the root solution's own mounts stay, and
-// the modules still run inside it. An app on the module's no-modules list gets
-// the strict one: the module tree and the root solution's own mounts both go,
-// because nothing of ours runs in that process and its mount table is the last
-// thing a detector inside it can read.
+// One list, one promise. An app on the root manager's per-app hiding list gets
+// the strict clean namespace: the module tree and the root solution's own
+// mounts both go, because its mount table is the last thing a detector inside
+// it can read. The modules are still injected into that process, so LSPosed and
+// everything else keep working in it; the hiding is about what the process can
+// see, not about what runs in it. The narrow namespace is only a fallback for
+// the case where the strict one could not be cached: an app that at least loses
+// the module mounts is better than one that sees all of them.
 //
 // The root manager and any app the user granted root are never switched, even
 // when the root solution's denylist names a package that shares their uid.
@@ -142,10 +144,15 @@ DCL_HOOK_FUNC(static int, unshare, int flags) {
         const bool exempt =
             (g_ctx->info_flags & (PROCESS_IS_MANAGER | PROCESS_GRANTED_ROOT)) != 0;
         if ((g_ctx->flags & HIDE_MOUNTS) != 0 && !exempt) {
-            const auto namespace_type = (g_ctx->flags & STRICT_CLEAN) != 0
-                                            ? zygiskd::MountNamespace::CleanStrict
-                                            : zygiskd::MountNamespace::Clean;
-            ZygiskContext::update_mount_namespace(namespace_type);
+            if ((g_ctx->flags & STRICT_CLEAN) != 0) {
+                if (!ZygiskContext::update_mount_namespace(
+                        zygiskd::MountNamespace::CleanStrict)) {
+                    LOGW("strict clean namespace unavailable; falling back to the module-tree one");
+                    ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
+                }
+            } else {
+                ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
+            }
         }
     }
 

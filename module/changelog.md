@@ -4,6 +4,25 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **One list decides the hiding, and it is the root manager's own.** The
+    WebUI's "Apps" tab and its "no modules" list are gone, along with the flag
+    file, the daemon bit and the loader branch behind them: the module keeps no
+    per-app list of its own any more. What an app gets is decided by the root
+    manager's own per-app hiding configuration, read where each one keeps it
+    (Magisk's `denylist` table, KernelSU's per-app umount-modules answer from its
+    driver, APatch's `package_config` exclude column). A listed app now gets the
+    full hiding in one step: the module tree and the root solution's own mounts
+    are both stripped from its mount namespace, so its mount table reads like a
+    phone without root, and the modules are still injected into it, so LSPosed
+    and every other enabled module keep working in that process. Before this
+    build the denylist hid the module mounts only, and the strict namespace was
+    tied to the no-modules list, which also skipped injection. If the root
+    manager is unknown, too old, or has no such list, the module says so once in
+    the log and runs with no per-app hiding; it never stands down and never
+    fails a boot for it. When the daemon cannot answer for a process, only the
+    module mounts are hidden, because stripping the root solution's mounts on a
+    guess could take root away from an app that needs it.
+
 *   **A monitor restart can no longer become a boot loop.** The device log from
     a failed boot showed the same cycle ten times: a monitor started, killed the
     running zygotes, handed one over, failed the other, and then a new monitor

@@ -30,24 +30,32 @@ Works out of the box on **APatch**, **KernelSU** (including LKM late-load), and 
 
 ### Built-in WebUI
 
-A full control panel built with React + Vite + Tailwind CSS, served locally by KernelSU / APatch Manager / MMRL — no network port, no server process. Status, module list, per-app isolation, FN management, logcat viewer and settings. A strictly monochrome design in light, dark and pure-black themes. [Learn more →](docs/WEBUI.md)
+A full control panel built with React + Vite + Tailwind CSS, served locally by KernelSU / APatch Manager / MMRL — no network port, no server process. Status, module list, FN management, logcat viewer and settings. A strictly monochrome design in light, dark and pure-black themes. [Learn more →](docs/WEBUI.md)
 
 ### Advanced stealth
 
-Two lists, because "hide the mounts" and "pretend the framework is not here" are
-different questions:
+One list: the one your root manager already has. Put an app on Magisk's DenyList,
+KernelSU's per-app "unmount modules", or APatch's exclude column, and it gets both
+halves of the hiding at once:
 
-| List | What the app gets |
-| :--- | :--- |
-| **Root manager DenyList** | The mounts are hidden, the modules still load and run inside the app. Right for a browser that needs LSPosed. |
-| **No modules** (WebUI, Apps tab) | No module library is mapped, no module hook exists, and the app runs in the cached clean mount namespace. Right for banking, payment and root-checking apps. |
+- the module mounts and the root solution's own mounts are stripped from that
+  app's mount namespace, so its mount table reads like a phone without root;
+- the modules are still injected into it, so LSPosed and every other enabled
+  module keep working in that process. A payment app can be hidden from root and
+  still be hooked for screenshots.
 
-The clean namespace is built by one structural rule: a mount is removed if, and
-only if, it lives inside the module tree (`/adb/modules/...`,
-`/data/adb/modules/...`). No source string is read and the root solution is never
-asked, so the rule is the same on Magisk, KernelSU, APatch and FolkPatch. The root
-manager and any app you granted root are never switched or stripped, so root keeps
-working where it has to.
+There is no second per-app list to keep in sync. The module reads the root
+manager's own configuration: the Magisk denylist table, KernelSU's per-app
+umount-modules setting from its driver, APatch's `package_config` exclude column.
+A root manager it does not recognise simply means no per-app hiding; the module
+logs it and carries on.
+
+The clean namespace is built by one structural rule: a mount is removed if it
+lives inside the module tree (`/adb/modules/...`, `/data/adb/modules/...`), and a
+second structural rule adds the root solution's own mounts (anything mounted from
+or on `/data/adb`, plus the solution's well-known tmpfs points). The root manager
+and any app you granted root are never switched or stripped, so root keeps working
+where it has to.
 
 No traces in `/proc/self/maps`, no leaked mount points, no socket paths that name
 the module, no stale file descriptors.

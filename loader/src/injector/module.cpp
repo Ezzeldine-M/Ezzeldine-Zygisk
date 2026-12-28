@@ -427,50 +427,45 @@ void ZygiskContext::app_specialize_pre() {
         }
     }
 
+    // Whether the strict clean namespace may be applied to this process. It is
+    // only allowed on a real answer from the daemon: see the failure branch.
+    bool strict_clean = true;
     if (!skip_zygiskd && info_flags == 0) {
         info_flags = zygiskd::GetProcessFlags(uid);
         if (info_flags == zygiskd::PROCESS_FLAGS_UNAVAILABLE) {
-            // Fail closed: when the daemon cannot say whether this process is
-            // denylisted, hide the module mounts rather than exposing them.
-            LOGE("[%s] process flags unavailable, treating it as denylisted", process);
+            // Fail closed, but only halfway. When the daemon cannot say whether
+            // this process is listed, the module mounts must still be hidden,
+            // so this is treated as denylisted for the mounts. The strict clean
+            // namespace is NOT applied on a guess: it also strips the root
+            // solution's own mounts, and taking those away from a process the
+            // daemon never actually listed (the root manager itself, an app the
+            // user granted root) is the kind of guess that breaks a device.
+            LOGE("[%s] process flags unavailable, hiding the module mounts only", process);
             info_flags = PROCESS_ON_DENYLIST;
+            strict_clean = false;
         }
     }
 
+    // The root manager's own per-app hiding list is the only per-app list this
+    // module has: Magisk's denylist, KernelSU's per-app umount-modules, APatch's
+    // exclude column. A listed app gets both promises at once, because that is
+    // what a payment app needs: the module mounts and the root solution's own
+    // mounts are stripped from its mount namespace, and the modules are still
+    // injected into it, so LSPosed and every other enabled module keep working
+    // in that process.
     if ((info_flags & UNMOUNT_MASK) == UNMOUNT_MASK) {
-        LOGI("[%s] is on the denylist", process);
+        LOGI("[%s] is on the root manager's hiding list: clean namespace, modules still injected",
+             process);
         flags |= HIDE_MOUNTS;
-    }
-
-    // The WebUI's "no modules" list is a different answer from the root
-    // manager's denylist. The denylist hides the mounts and still runs the
-    // modules, which is what a browser that needs LSPosed wants. This list is
-    // for the apps that must not see the framework at all: no module library
-    // is mapped, no module hook exists, and the process is switched into the
-    // clean namespace. That is the only promise worth making to a bank, because
-    // it is the only one a detector inside the process cannot contradict.
-    if ((info_flags & PROCESS_NO_MODULES) != 0 && (info_flags & PROCESS_IS_MANAGER) == 0) {
-        LOGI("[%s] is on the no-modules list: no injection, strict clean namespace", process);
-        flags |= HIDE_MOUNTS | SKIP_INJECTION | STRICT_CLEAN;
+        if (strict_clean) flags |= STRICT_CLEAN;
     }
 
     flags |= APP_SPECIALIZE;
-    if (!skip_zygiskd && (flags & SKIP_INJECTION) == 0) run_modules_pre();
+    if (!skip_zygiskd) run_modules_pre();
 }
 
 void ZygiskContext::app_specialize_post() {
     run_modules_post();
-
-    // With nothing injected there is nothing left in this process that needs
-    // the loader, so arm the unloader now instead of waiting for the first
-    // property_get to do it: the loader's own mapping is the last trace a
-    // detector in this process can see, and it is only unmapped when ART
-    // creates its first thread. Installing the hook here moves that unmapping
-    // to the first thread creation, which happens at the start of app startup.
-    if ((flags & SKIP_INJECTION) != 0 && !g_hook->skip_hooking_unloader) {
-        g_hook->hook_unloader();
-        g_hook->skip_hooking_unloader = true;
-    }
 
     if ((info_flags & PROCESS_IS_MANAGER) == PROCESS_IS_MANAGER) {
         // The manager is recognized, but nothing is exported into it. This used

@@ -76,9 +76,9 @@ if _running=$(ezz_monitor_pid); then
 fi
 
 # ── Workspace ─────────────────────────────────────────────────────────────────
-# The work directory holds persistent user preferences (hot-plug flags, the
-# no-modules list) and the log. Preserve it across reboots and remove only stale
-# IPC endpoints from the previous session.
+# The work directory holds persistent user preferences (hot-plug flags) and the
+# log. Preserve it across reboots and remove only stale IPC endpoints from the
+# previous session.
 #
 # hotplug_restart_guard is deliberately NOT deleted here: it is the hot-plug
 # circuit breaker's crash evidence. If the previous session ended while a

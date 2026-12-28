@@ -47,16 +47,6 @@ pub const PATH_APATCH_UPDATE_FLAG: &str = "/data/adb/ap/update";
 /// The name of the FN (Functional Node) directory inside the daemon work directory.
 pub const PATH_FN_DIR: &str = "fn";
 
-/// The WebUI's "no modules" list: one empty flag file per package name inside
-/// this directory, the same shape as the per-module switches under `disabled/`.
-///
-/// A package on this list is a different answer from the root manager's
-/// denylist. The denylist keeps its own meaning (hide the mounts, still run the
-/// modules), because a browser that needs LSPosed wants exactly that. This list
-/// is for the apps that must not see the framework at all: no module library,
-/// no module hook, and the clean mount namespace.
-pub const PATH_NOINJECT_DIR: &str = "noinject";
-
 /// Where the runtime keeps its unix sockets.
 ///
 /// Deliberately not inside the work directory: `/proc/net/unix` lists the path
@@ -117,12 +107,11 @@ bitflags! {
     pub struct ProcessFlags: u32 {
         /// The process has been granted root privileges.
         const PROCESS_GRANTED_ROOT = 1 << 0;
-        /// The process is on the denylist and module mounts should be hidden.
+        /// The process is on the root manager's own per-app hiding list
+        /// (Magisk denylist, KernelSU umount-modules, APatch exclude): the
+        /// loader hides the mounts and switches it into the strict clean mount
+        /// namespace, and still injects the modules.
         const PROCESS_ON_DENYLIST = 1 << 1;
-        /// The package is on the WebUI's "no modules" list: the loader must not
-        /// inject any module into this process and must switch it into the
-        /// clean mount namespace.
-        const PROCESS_NO_MODULES = 1 << 2;
         /// The process is the root manager application itself.
         const PROCESS_IS_MANAGER = 1 << 27;
         /// The active root solution is APatch.

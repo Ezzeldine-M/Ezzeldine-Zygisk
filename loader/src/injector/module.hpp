@@ -147,10 +147,6 @@ struct module_abi_v1 {
 enum : uint32_t {
     PROCESS_GRANTED_ROOT = zygisk::StateFlag::PROCESS_GRANTED_ROOT,
     PROCESS_ON_DENYLIST = zygisk::StateFlag::PROCESS_ON_DENYLIST,
-    /// The package is on the WebUI's "no modules" list: no module is injected
-    /// into this process and it is switched into the clean mount namespace.
-    /// Independent of the root manager's denylist, which keeps its own meaning.
-    PROCESS_NO_MODULES = (1u << 2),
 
     PROCESS_IS_MANAGER = (1u << 27),
     PROCESS_ROOT_IS_APATCH = (1u << 28),
@@ -254,15 +250,10 @@ enum : uint32_t {
     /// into the cached clean mount namespace on its own unshare(CLONE_NEWNS).
     HIDE_MOUNTS = (1u << 4),
     SKIP_CLOSE_LOG_PIPE = (1u << 5),
-    /// This process must receive no module at all: the loader skips module
-    /// loading and the FN entry libraries, so nothing of the framework is
-    /// mapped or hooked in it. Set from PROCESS_NO_MODULES.
-    SKIP_INJECTION = (1u << 6),
-    /// This process is on the no-modules list, so it gets the strict clean
-    /// namespace: the module tree and the root solution's own mounts both go.
-    /// Nothing of ours runs in the process, so nothing has to survive in its
-    /// mount table either. Denylisted apps keep the narrow namespace, where
-    /// the root has to stay usable.
+    /// This process is on the root manager's per-app hiding list, so it gets
+    /// the strict clean namespace: the module tree and the root solution's own
+    /// mounts both go. The modules are still injected: the hiding is about what
+    /// the process can see, not about what runs in it.
     STRICT_CLEAN = (1u << 7),
 };
 

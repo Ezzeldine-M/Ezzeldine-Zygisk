@@ -2,11 +2,8 @@ import { type ExecResult, getBridge } from "./bridge";
 import {
 	decodeBase64Utf8,
 	isValidModuleId,
-	isValidPackageName,
 	parseLogLineCount,
-	parsePackages,
 	parseStatus,
-	type PackageEntry,
 	type SystemState,
 	shellQuote,
 } from "./cli_parse";
@@ -161,24 +158,6 @@ export const STATUS_SCRIPT = [
 	":",
 ].join("\n");
 
-/**
- * One round trip for the "no modules" screen: every installed package, then the
- * packages already on the list.
- *
- * Kept out of STATUS_SCRIPT because it is only needed while that screen is open,
- * and `pm list packages` is a process spawn the six-second refresh has no reason
- * to pay for.
- */
-export const PACKAGES_SCRIPT = [
-	`W=${shellQuote(WORKDIR)}`,
-	'echo "packages_protocol=1"',
-	'echo "@@installed"',
-	'pm list packages 2>/dev/null | sed -n "s/^package://p" | sort',
-	'echo "@@listed"',
-	'ls -1 "$W/noinject" 2>/dev/null',
-	":",
-].join("\n");
-
 /** Both streams, in the order a person wants to read them. */
 function detailOf(result: ExecResult): string {
 	return [result.stdout.trim(), result.stderr.trim()]
@@ -249,46 +228,6 @@ export class Cli {
 			fb.stdout
 		).trim();
 		throw new Error(detail || `read logs failed (exit ${probe.errno})`);
-	}
-
-	/**
-	 * The installed packages and which of them are on the "no modules" list.
-	 *
-	 * A package on that list gets no Zygisk module at all and sees the clean mount
-	 * namespace; see `setPackageNoModules`.
-	 */
-	async listPackages(): Promise<PackageEntry[]> {
-		const result = await this.#exec(PACKAGES_SCRIPT);
-		const packages = parsePackages(result.stdout);
-		if (packages.length === 0) {
-			const detail = detailOf(result);
-			throw new Error(
-				detail || `the package list came back empty (exit ${result.errno})`,
-			);
-		}
-		return packages;
-	}
-
-	/**
-	 * Puts one package on the "no modules" list, or takes it off.
-	 *
-	 * The list is one flag file per package in the work directory, exactly like the
-	 * per-module switches, so the daemon re-reads it on every fork and the change
-	 * applies to the next app launch with no daemon call and no reboot. What it
-	 * changes is the process itself: a listed app gets no module library, no module
-	 * hook and the clean mount namespace.
-	 */
-	async setPackageNoModules(
-		name: string,
-		noModules: boolean,
-	): Promise<void> {
-		if (!isValidPackageName(name)) throw new Error("invalid package name");
-		await this.#setFlag(
-			`${WORKDIR}/noinject`,
-			name,
-			noModules,
-			"update the no-modules list",
-		);
 	}
 
 	/** Enable/disable an FN node through its `disable` flag file. */

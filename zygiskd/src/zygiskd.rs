@@ -126,9 +126,9 @@ fn handle_connection(mut stream: UnixStream, context: Arc<AppContext>) -> Result
         DaemonSocketAction::CacheMountNamespace => {
             let pid = stream.read_u32()? as i32;
             // Both clean namespaces are built here, from the same live process,
-            // so neither is ever created on an app's startup path. The narrow
-            // one is what a denylisted app gets; the strict one is what an app
-            // on the no-modules list gets.
+            // so neither is ever created on an app's startup path. The strict
+            // one is what a denylisted app gets; the narrow one is the loader's
+            // fallback when the strict one is missing.
             context
                 .mount_manager
                 .save_mount_namespace(pid, MountNamespace::Clean)?;
@@ -1329,11 +1329,6 @@ fn handle_get_process_flags(stream: &mut UnixStream) -> Result<()> {
         if root_impl::uid_should_umount(uid) {
             flags |= ProcessFlags::PROCESS_ON_DENYLIST;
         }
-        // The WebUI's own list, independent of the root manager's denylist:
-        // these apps get no module at all, and the clean namespace.
-        if uid_in_noinject_list(uid) {
-            flags |= ProcessFlags::PROCESS_NO_MODULES;
-        }
     }
 
     match root_impl::get() {
@@ -1348,33 +1343,11 @@ fn handle_get_process_flags(stream: &mut UnixStream) -> Result<()> {
     Ok(())
 }
 
-/// Whether the user put this app on the WebUI's "no modules" list.
-///
-/// The list is one flag file per package in `<workdir>/noinject/<package>`, the
-/// same shape as the per-module switches in `<workdir>/disabled/`, so the WebUI
-/// changes it with a plain shell write and the daemon needs no call of its own.
-/// It is read fresh on every fork, which is why a change takes effect on the
-/// next app launch.
-fn uid_in_noinject_list(uid: i32) -> bool {
-    let dir = Path::new(TMP_PATH.get().unwrap()).join(constants::PATH_NOINJECT_DIR);
-    if !dir.is_dir() {
-        return false;
-    }
-    root_impl::package_names_for_uid(uid)
-        .into_iter()
-        .any(|package| {
-            let listed = dir.join(&package).exists();
-            if listed {
-                info!("Package {package} (uid {uid}) is on the no-modules list");
-            }
-            listed
-        })
-}
-
 fn handle_update_mount_namespace(stream: &mut UnixStream, context: &AppContext) -> Result<()> {
-    // The namespace the caller asked for: Clean (denylist) or CleanStrict (the
-    // no-modules list). Root is never handed out, because nothing switches
-    // back out of a clean namespace.
+    // The namespace the caller asked for: CleanStrict for a denylisted app, or
+    // Clean as the fallback the loader asks for when the strict one is not
+    // cached. Root is never handed out, because nothing switches back out of a
+    // clean namespace.
     let requested = stream.read_u8()?;
     let namespace_type = MountNamespace::try_from(requested)?;
     if let Some(fd) = context.mount_manager.get_namespace_fd(namespace_type) {

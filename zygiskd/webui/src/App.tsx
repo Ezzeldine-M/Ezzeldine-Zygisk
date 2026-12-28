@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import IconArticle from "~icons/material-symbols/article";
-import IconBlock from "~icons/material-symbols/block";
 import IconFunctions from "~icons/material-symbols/functions";
 import IconHome from "~icons/material-symbols/home";
 import IconInfo from "~icons/material-symbols/info";
@@ -30,7 +29,6 @@ import { FnView } from "./views/FnView";
 import { GalleryView } from "./views/GalleryView";
 import { LogsView } from "./views/LogsView";
 import { ModulesView } from "./views/ModulesView";
-import { NoModulesView } from "./views/NoModulesView";
 import { SCALE_MAX, SCALE_MIN, SettingsView } from "./views/SettingsView";
 import { StatusView } from "./views/StatusView";
 
@@ -39,14 +37,7 @@ export const APPEARANCE_MODES = ["auto", "light", "dark", "amoled"] as const;
 const THEME_KEY = "onx-appearance";
 const SCALE_KEY = "onx-ui-scale";
 const REFRESH_MS = 6000;
-const PAGE_IDS = [
-	"status",
-	"modules",
-	"apps",
-	"fn",
-	"logs",
-	"settings",
-] as const;
+const PAGE_IDS = ["status", "modules", "fn", "logs", "settings"] as const;
 
 function prefersDark(): boolean {
 	return window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -150,11 +141,10 @@ export function App(): React.JSX.Element {
 	const navItems: NavigationItem[] = [
 		{ id: PAGE_IDS[0], label: tr("nav_status", "Status"), icon: IconHome },
 		{ id: PAGE_IDS[1], label: tr("nav_modules", "Modules"), icon: IconWidgets },
-		{ id: PAGE_IDS[2], label: tr("nav_apps", "Apps"), icon: IconBlock },
-		{ id: PAGE_IDS[3], label: tr("nav_fn", "FN"), icon: IconFunctions },
-		{ id: PAGE_IDS[4], label: tr("nav_logs", "Logs"), icon: IconArticle },
+		{ id: PAGE_IDS[2], label: tr("nav_fn", "FN"), icon: IconFunctions },
+		{ id: PAGE_IDS[3], label: tr("nav_logs", "Logs"), icon: IconArticle },
 		{
-			id: PAGE_IDS[5],
+			id: PAGE_IDS[4],
 			label: tr("nav_settings", "Settings"),
 			icon: IconSettings,
 		},
@@ -235,12 +225,11 @@ export function App(): React.JSX.Element {
 						onNotify={notify}
 					/>
 				) : null}
-				{page === 2 ? <NoModulesView onNotify={notify} /> : null}
-				{page === 3 ? (
+				{page === 2 ? (
 					<FnView snapshot={snapshot} onRefresh={refresh} onNotify={notify} />
 				) : null}
-				{page === 4 ? <LogsView /> : null}
-				{page === 5 ? (
+				{page === 3 ? <LogsView /> : null}
+				{page === 4 ? (
 					<SettingsView
 						appearance={appearance}
 						onAppearanceChange={setAppearance}
