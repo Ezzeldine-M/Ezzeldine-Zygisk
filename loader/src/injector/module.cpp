@@ -564,8 +564,34 @@ void ZygiskContext::nativeForkSystemServer_post() {
 /// is worse than one that hides per process. The unmount itself is the module
 /// tree rule only, never the root solution's own mounts, and it skips /product,
 /// which carries the zygote resource overlay on some devices.
+/// Revert-only is off in this build unless the user opts in with a flag file.
+///
+/// It is the one change in this runtime whose unmount is global on purpose (see
+/// clean.cpp: it runs in the namespace init shares, so it cannot be contained),
+/// and the Root namespace it caches is a handle on the live namespace rather
+/// than a snapshot, so it cannot put the module mounts back for a trusted app.
+/// Both are open questions, so it stays behind an opt-in while they are settled:
+/// `touch /data/adb/ezzzygisk/revert_only`, then reboot.
+static bool revert_only_enabled() {
+    static int cached = -1;
+    if (cached < 0) {
+        std::string flag = zygiskd::GetTmpPath() + "/revert_only";
+        cached = access(flag.c_str(), F_OK) == 0 ? 1 : 0;
+        if (cached == 0) {
+            LOGI("revert-only is off in this build; the per-app switch hides the module tree "
+                 "(create %s to enable)",
+                 flag.c_str());
+        }
+    }
+    return cached == 1;
+}
+
 static void maybe_unmount_module_tree_from_zygote() {
     if (g_hook == nullptr || g_hook->zygote_unmounted || g_hook->zygote_unmount_checked) return;
+    if (!revert_only_enabled()) {
+        g_hook->zygote_unmount_checked = true;
+        return;
+    }
     g_hook->zygote_unmount_checked = true;
 
     int fd = zygiskd::UpdateMountNamespace(zygiskd::MountNamespace::Root);

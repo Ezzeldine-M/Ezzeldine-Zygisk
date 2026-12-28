@@ -4,6 +4,17 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **Revert-only is opt-in, and off in this build.** `touch
+    /data/adb/ezzzygisk/revert_only` and reboot to turn it on. Two things are
+    still open about it. Its unmount is global on purpose, in the namespace init
+    shares, so it cannot be contained by a private namespace and it strips the
+    module mounts from the running device, not just from zygote's view; and the
+    namespace it caches first is a handle on the live namespace, not a snapshot
+    of it, so a trusted app that switches back into it after the unmount gets
+    the same table zygote has, without the module mounts. Until both are
+    settled, the default is the per-app switch, which this device has booted
+    with since 31a8083.
+
 *   **Revert-only: the module tree leaves zygote itself, once per boot.** The
     per-app switch only ever cleaned the processes that go through
     specialization, which left every helper, isolated service and early child
@@ -61,23 +72,24 @@ stay as they were written.
     rather than a read: a supercall or a patched syscall table cannot be hidden
     from userspace, and this build does not pretend otherwise.
 
-*   **32-bit is back: both runtimes ship, and one monitor serves both.** The
-    arm64 install carries the 32-bit tracer again, so `zygote_secondary` is
-    handed over and 32-bit apps get modules, the way the fork shipped in 1.0.x
-    and the way OnyxZygisk itself ships. A previous build dropped the 32-bit
-    runtime after a hung boot: two crashes of `/system/bin/app_process32`
-    (`zygote_secondary`), both `SIGSEGV` on a null call right after
-    `__libc_init`, about a second after the process started. The most likely
-    cause of that is already fixed in this tree, and it was fixed upstream in
-    v1.0.5-368 for the same symptom: the tracer backs the target's registers up
-    before it touches anything and, on every failure path, restores them with
-    the real entry point in `IP` before it detaches, so a trace that fails
-    leaves a zygote that resumes where it was instead of one that jumps to the
-    deliberately-invalid hijack address and dies on the next instruction. That
-    restore was already here, so nothing had to be ported for it. What is not
-    claimed: the 32-bit crash was never reproduced under a debugger, so if a
-    32-bit zygote still dies the log and the tombstone will name it, and the
-    previous build's 64-bit-only zip stays downloadable from the release.
+*   **64-bit only again, and the installer removes the 32-bit runtime.** The
+    build before this one shipped both ABIs and bootlooped the device. Every
+    boot shows the same cycle: the monitor hands `zygote_secondary` over, the
+    32-bit tracer fails to attach ("failed to trace zygote (pid N, 32-bit)"), and
+    the process dies anyway, `SIGSEGV` at pc 0 inside `__libc_init`, init
+    respawns it and the boot never finishes. Same signature as the earlier
+    32-bit hang, and the failed attach means the crash is in the stop/resume
+    path rather than in anything the injected library did. So the arm64 install
+    ships the 64-bit runtime only again: with `./bin/zygisk-ptrace32` absent the
+    monitor disables abi 32 at startup and `zygote_secondary` is never handed
+    over, frozen or injected. The installer now also deletes a stale
+    `bin/zygisk-ptrace32` and `bin/zygiskd32`, because Magisk upgrades a module
+    in place and a leftover tracer from an earlier flash would quietly turn abi
+    32 back on. 64-bit apps keep the full runtime; 32-bit apps get no Zygisk
+    modules.
+
+*   **The WebUI About section says "Author", not "Authors".** One credit, one
+    word, in the translation string and its fallback.
 
 *   **One list decides the hiding, and it is the root manager's own.** The
     WebUI's "Apps" tab and its "no modules" list are gone, along with the flag
