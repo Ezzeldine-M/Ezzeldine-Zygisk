@@ -474,10 +474,19 @@ const ROOT_ONLY_POINTS: [&str; 9] = [
 
 /// Source strings that only a root solution uses, matched anywhere in the
 /// source path so a bind mount from inside one of them is caught too.
-const ROOT_SOURCE_MARKERS: [&str; 11] = [
+///
+/// A loop device is deliberately NOT one of them. Every Android device mounts
+/// each APEX from a loop device (`/dev/block/loopN` on `/apex/<name>`), so a
+/// blanket loop rule would unmount the runtime and the ART libraries out of the
+/// app's namespace. The libraries stay mapped, but the next page fault that has
+/// to come from the file cannot be satisfied, and the process dies on an address
+/// with no mapping. A loop image a root manager mounted is still dropped: the
+/// module tree rule catches the one on `/data/adb/modules`, and the whitelist
+/// catches any other, because a loop device at a non-stock point is not
+/// something a stock device has.
+const ROOT_SOURCE_MARKERS: [&str; 10] = [
     "/data/adb",
     "/data/local/tmp",
-    "/dev/block/loop",
     "magisk",
     "kernelsu",
     "ksunext",
@@ -779,6 +788,74 @@ mod tests {
     fn keeps_lookalike_paths() {
         assert!(!is_module_tree_mount("/", "/data/adb/modules_old"));
         assert!(!is_module_tree_mount("/adb/modules_backup/x", "/system/x"));
+    }
+
+    // --- The whitelist: only what a stock device has survives ---
+
+    use super::{is_root_marker_mount, is_stock_mount};
+
+    /// Every Android device mounts each APEX from a loop device. Those must
+    /// survive: unmounting them takes libc and ART out of the namespace while
+    /// the process keeps running, and the next page fault kills it.
+    #[test]
+    fn keeps_apex_mounts_that_come_from_a_loop_device() {
+        for point in ["/apex", "/apex/com.android.runtime", "/apex/com.android.art"] {
+            let denied = is_root_marker_mount(point, Some("/dev/block/loop12"));
+            assert!(!denied, "{point} was denied by a marker rule");
+            assert!(is_stock_mount(point, Some("/dev/block/loop12"), denied));
+        }
+    }
+
+    /// A loop image a root manager mounted outside the module tree is still not
+    /// something a stock device has, so it is dropped by the whitelist.
+    #[test]
+    fn drops_a_loop_image_at_a_non_stock_point() {
+        let point = "/opt/rootfs";
+        let denied = is_root_marker_mount(point, Some("/dev/block/loop7"));
+        assert!(!is_stock_mount(point, Some("/dev/block/loop7"), denied));
+    }
+
+    /// The stock table an app process actually sees stays.
+    #[test]
+    fn keeps_the_stock_table() {
+        for (point, source) in [
+            ("/", "/dev/block/dm-4"),
+            ("/system", "/dev/block/dm-5"),
+            ("/data", "/dev/block/dm-6"),
+            ("/mnt/user/0/emulated", "/data/media"),
+            ("/storage/emulated", "/data/media"),
+            ("/dev/pts", "devpts"),
+            ("/proc", "proc"),
+            ("/sys", "sysfs"),
+        ] {
+            let denied = is_root_marker_mount(point, Some(source));
+            assert!(!denied, "{point} was denied by a marker rule");
+            assert!(is_stock_mount(point, Some(source), denied), "{point} was dropped");
+        }
+    }
+
+    /// And what a root manager adds is not.
+    #[test]
+    fn drops_what_a_root_manager_adds() {
+        for (point, source) in [
+            ("/sbin", "tmpfs"),
+            ("/debug_ramdisk", "magisk"),
+            ("/data/adb/modules", "/dev/block/loop7"),
+            ("/system/app/Box/Box.apk", "/adb/modules/playintegrityfix/system/app/Box/Box.apk"),
+            ("/mnt/anything", "/data/local/tmp/image"),
+        ] {
+            // The module tree rule is the other half of the deny in production,
+            // so it is applied here too: a bind mount of a module file over a
+            // stock path is recognised by it and not by a marker.
+            let denied = is_root_marker_mount(point, Some(source))
+                || super::belongs_to_module_tree(
+                    "/adb/modules/playintegrityfix/system/app/Box/Box.apk",
+                    point,
+                    Some(source),
+                    None,
+                );
+            assert!(!is_stock_mount(point, Some(source), denied), "{point} survived");
+        }
     }
 
     // --- The strict namespace: the root solution's own mounts go too ---

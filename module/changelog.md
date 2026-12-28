@@ -4,6 +4,18 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **APEX mounts stay in the strict namespace.** The first whitelist build
+    treated any loop device as a root manager's module image and dropped it.
+    Every Android device mounts each APEX from a loop device, so that rule took
+    `/apex/com.android.runtime` and `/apex/com.android.art` out of a denylisted
+    app's namespace: the libraries stayed mapped, but the next page fault that
+    had to be read from the file could not be satisfied, and the app died on an
+    address with no mapping (a tombstone inside libc's `__cxa_atexit`, called
+    from the heap-profiler thread). A loop device is no longer a root marker. A
+    module image a root manager mounted is still dropped: the module tree rule
+    catches the one on `/data/adb/modules`, and the whitelist catches any other,
+    because a loop device at a point no stock device has is not stock.
+
 *   **The strict namespace is a whitelist now, and it hides any root, not just
     the ones it knows.** A denylisted app used to lose the module mounts and the
     mounts a known root solution adds, which meant a manager nobody had written
