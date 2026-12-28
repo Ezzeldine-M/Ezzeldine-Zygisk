@@ -4,6 +4,20 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **64-bit only on arm64, because the 32-bit hand-off killed the device.**
+    Tombstones from a hung boot named the 32-bit zygote: two crashes of
+    `/system/bin/app_process32` (`zygote_secondary`), both `SIGSEGV` on a null
+    call right after `__libc_init`, about a second after the process started.
+    The monitor had handed that zygote to the 32-bit tracer, the trace failed,
+    the zygote was left running, and it then died on the corrupted state init
+    respawned it into, over and over, which is what kept the phone on the logo.
+    The arm64 install now ships the 64-bit runtime only. The monitor already
+    serves exactly the ABIs whose tracer is installed, so with
+    `./bin/zygisk-ptrace32` absent, abi 32 is disabled at startup: that zygote
+    is never handed over, never frozen and never injected, and it boots like the
+    stock one. 64-bit apps keep the full runtime; 32-bit apps get no Zygisk
+    modules, so no LSPosed hooks in them.
+
 *   **One list decides the hiding, and it is the root manager's own.** The
     WebUI's "Apps" tab and its "no modules" list are gone, along with the flag
     file, the daemon bit and the loader branch behind them: the module keeps no
