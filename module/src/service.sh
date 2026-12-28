@@ -64,28 +64,6 @@ else
   ezz_log "WARN: could not read the built-in Zygisk setting; running this module anyway"
 fi
 
-# ── Boot-loop fail-safe: health witness ───────────────────────────────────────
-# zygisk-init.sh increments a counter once per kernel boot.  Reset it as soon
-# as Android reports boot completion.  The old unconditional 120-second delay
-# falsely counted perfectly healthy boots when the user applied another
-# hot-plug change shortly after reaching the launcher.  The window is five
-# minutes: long enough for a slow boot on a custom kernel, short enough that a
-# real loop latches injection off within three boots instead of thirty minutes.
-(
-  waited=0
-  while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] && [ "$waited" -lt 300 ]; do
-    sleep 2
-    waited=$((waited + 2))
-  done
-  if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
-    rm -f "@WORK_DIRECTORY@/boot_fail_count" \
-      "@WORK_DIRECTORY@/boot_fail_boot_id"
-    ezz_log "boot health confirmed after ${waited}s; consecutive-failure counter cleared"
-  else
-    ezz_log "boot health NOT confirmed within ${waited}s; the fail-safe counter keeps its value"
-  fi
-) &
-
 cd "$MODDIR"
 
 if [ "$(command -v magisk 2>/dev/null)" ]; then

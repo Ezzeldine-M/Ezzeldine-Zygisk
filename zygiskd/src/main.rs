@@ -174,6 +174,11 @@ fn main_daemon_entry(tmp_path: Option<&str>) -> anyhow::Result<()> {
     // Detect and globally set the root implementation.
     root_impl::setup();
     log::info!("Current root implementation: {:?}", root_impl::get());
+    if zygiskd::host_off() {
+        log::warn!(
+            "Zygisk host is switched off in the WebUI: no module is served until it is turned back on"
+        );
+    }
     zygiskd::main(tmp_path)
 }
 

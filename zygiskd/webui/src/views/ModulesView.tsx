@@ -35,6 +35,13 @@ function summaryOf(module: ModuleInfo): string {
 	if (module.disabled) {
 		parts.push(tr("modules_root_disabled", "disabled by the root manager"));
 	}
+	if (!module.served && !module.disabled) {
+		parts.push(
+			module.pendingUpdate
+				? tr("modules_pending_update", "Update staged")
+				: tr("modules_not_served", "not served by this runtime"),
+		);
+	}
 	return parts.filter((part) => part !== "").join(" · ");
 }
 
@@ -117,7 +124,7 @@ export function ModulesView({
 						{modules.map((module, index) => (
 							<div key={module.id}>
 								{index > 0 ? <SettingRowSeparator /> : null}
-								{switchesOn && !module.disabled ? (
+								{switchesOn && !module.disabled && module.served ? (
 									<SettingRowSwitch
 										controlId={`module-${module.id}`}
 										title={module.name || module.id}

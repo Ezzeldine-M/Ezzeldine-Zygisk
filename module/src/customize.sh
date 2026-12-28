@@ -67,18 +67,12 @@ VERSION=$(grep_prop version "${TMPDIR}/module.prop")
 ui_print "- Installing Ezzeldine Zygisk $VERSION"
 
 # Installing/updating the module is an explicit request to retry injection.
-# Clear a previously latched boot-loop recovery state; otherwise the new
-# binary is installed successfully but its monitor exits before doing any
-# work, which looks exactly like a broken hot-plug switch.  Preserve the
-# user's hotplug/ and mount-mode preferences.
+# The hot-plug restart guard is the only state the runtime keeps across boots
+# about a previous session; clear it so a fresh install is not treated as a
+# module that just broke a boot.  Preserve the user's hotplug/ and mount-mode
+# preferences.
 EZZ_WORKDIR=/data/adb/ezzzygisk
-if [ -f "$EZZ_WORKDIR/injection_disabled" ]; then
-  ui_print "- Clearing stale boot-loop fail-safe latch"
-fi
-rm -f "$EZZ_WORKDIR/injection_disabled" \
-  "$EZZ_WORKDIR/boot_fail_count" \
-  "$EZZ_WORKDIR/boot_fail_boot_id" \
-  "$EZZ_WORKDIR/hotplug_restart_guard" \
+rm -f "$EZZ_WORKDIR/hotplug_restart_guard" \
   "$EZZ_WORKDIR"/hotplug_activated/*.restarted
 
 # check android

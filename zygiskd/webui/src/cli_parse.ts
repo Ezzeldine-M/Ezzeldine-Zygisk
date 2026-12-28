@@ -15,7 +15,7 @@ export interface StatusKeys {
 	[key: string]: string | undefined;
 }
 
-/** A Zygisk module row (`M|id|name|version|author|zygisk|disabled|desc|pending|hotplug|hotplugged`). */
+/** A Zygisk module row (`M|id|name|version|author|zygisk|disabled|desc|pending|off|so64|so32|served`). */
 export interface ModuleInfo {
 	id: string;
 	name: string;
@@ -35,6 +35,17 @@ export interface ModuleInfo {
 	 * untouched.
 	 */
 	userDisabled: boolean;
+	/** The module ships a 64-bit Zygisk library. */
+	so64: boolean;
+	/** The module ships a 32-bit Zygisk library. */
+	so32: boolean;
+	/**
+	 * This install can actually serve the module: the host is on, the root
+	 * manager has not disabled it, no staged update is waiting for the swap,
+	 * and a daemon for one of its ABIs exists. False means the row is a
+	 * report, not a switch.
+	 */
+	served: boolean;
 }
 
 /** An FN node row (`F|id|name|version|trigger|scope|status`). */
@@ -150,6 +161,11 @@ export function parseStatus(output: string): SystemState {
 				desc: parts[7] ?? "",
 				pendingUpdate: parts[8] === "1",
 				userDisabled: parts[9] === "1",
+				so64: parts[10] === "1",
+				so32: parts[11] === "1",
+				// A row from an older runtime never reported it; keep the switch
+				// rather than hiding every row on an upgrade.
+				served: parts.length < 13 ? true : parts[12] === "1",
 			});
 		} else if (section === "fn" && line.startsWith("F|")) {
 			const parts = line.split("|");

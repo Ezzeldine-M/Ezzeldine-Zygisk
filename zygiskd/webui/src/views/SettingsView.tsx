@@ -118,7 +118,7 @@ export function SettingsView({
 						title={tr("settings_hotplug", "Zygisk host")}
 						summary={tr(
 							"settings_hotplug_summary",
-							"When off, staged updates wait for a reboot",
+							"Off: no Zygisk module is served at all. On: modules load, each with a switch",
 						)}
 						checked={masterOn}
 						onChange={(next) => void toggleMaster(next)}
@@ -127,7 +127,7 @@ export function SettingsView({
 				<p className="px-4 pt-2 text-onx-caption text-onx-muted">
 					{tr(
 						"settings_hotplug_note",
-						"Off: the Modules tab only lists the installed modules. On: every module row gets a switch that stops it loading into processes started from then on, with no reboot.",
+						"Off stands the whole host down: nothing of this module is served to any process, so every Zygisk module is off and no staged update applies. On: modules load, and every module row gets a switch that stops it loading into processes started from then on, with no reboot.",
 					)}
 				</p>
 			</div>

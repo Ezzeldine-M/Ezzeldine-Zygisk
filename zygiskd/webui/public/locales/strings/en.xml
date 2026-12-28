@@ -46,6 +46,7 @@
 	<string name="modules_empty">No Zygisk modules installed.</string>
 	<string name="modules_unknown_author">unknown</string>
 	<string name="modules_pending_update">Update staged</string>
+	<string name="modules_not_served">not served by this runtime</string>
 	<string name="modules_switch">Load into new processes</string>
 	<string name="modules_switch_note">A switch takes effect on the next app launch. It does not touch the module's files, its boot-time mounts or its own running service.</string>
 	<string name="modules_enabled">"%s" loads into processes started from now on.</string>
@@ -80,8 +81,8 @@
 	<string name="settings_scale_summary">Adjust the overall display size</string>
 	<string name="settings_host_section">Zygisk host</string>
 	<string name="settings_hotplug">Zygisk host</string>
-	<string name="settings_hotplug_summary">Off: the module list is read-only. On: every module gets a switch</string>
-	<string name="settings_hotplug_note">Off: the Modules tab only lists the installed modules. On: every module row gets a switch that stops it loading into processes started from then on, with no reboot.</string>
+	<string name="settings_hotplug_summary">Off: no Zygisk module is served at all. On: modules load, each with a switch</string>
+	<string name="settings_hotplug_note">Off stands the whole host down: nothing of this module is served to any process, so every Zygisk module is off and no staged update applies. On: modules load, and every module row gets a switch that stops it loading into processes started from then on, with no reboot.</string>
 	<string name="settings_about_section">About</string>
 	<string name="settings_authors">Author</string>
 	<string name="settings_about_text">A Zygisk implementation via ptrace, with FN (Functional Node) modules. A fork of OnyxZygisk.</string>

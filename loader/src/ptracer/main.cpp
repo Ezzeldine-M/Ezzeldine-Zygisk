@@ -32,18 +32,6 @@ const char *const kWorkDirectory = WORK_DIRECTORY;
 void init_monitor(bool late_load) {
     LOGI("Ezz Zygisk %s (late_load=%d)", ZKSU_VERSION, late_load ? 1 : 0);
 
-    // Boot-loop fail-safe: zygisk-init.sh latches this flag after several
-    // consecutive boots that never proved healthy (service.sh's health
-    // witness never got to clear the counter). Running with no injection at
-    // all is better than keeping the device in a reboot cycle; the user
-    // re-enables by removing the flag file.
-    std::string failsafe_flag = zygiskd::GetTmpPath() + "/injection_disabled";
-    if (access(failsafe_flag.c_str(), F_OK) == 0) {
-        LOGE("Boot-loop fail-safe latched (%s): injection disabled. Fix the offending module, then remove the flag to re-enable.",
-             failsafe_flag.c_str());
-        return;
-    }
-
     // One monitor, ever. The startup script checks this too, but a second
     // monitor must not exist even if it is started by hand: two of them fight
     // over init and each start can respawn zygote.

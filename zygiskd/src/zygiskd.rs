@@ -348,6 +348,18 @@ fn staged_update_ready(name: &str) -> bool {
             || dir.join("zygisk/x86.so").exists())
 }
 
+/// The Zygisk host master switch (the WebUI's "Zygisk host" setting).
+///
+/// Present means the host is switched off: no module is served to any process,
+/// and the explicit hot-plug actions refuse to run. That is what the switch
+/// says it does; before this it only hid the per-module switches in the WebUI
+/// and changed nothing here. Absent (the default) is normal operation.
+pub fn host_off() -> bool {
+    Path::new(TMP_PATH.get().unwrap())
+        .join("hotplug_off")
+        .exists()
+}
+
 /// The WebUI's per-module switch: `WORKDIR/disabled/<name>` present means
 /// "stop serving this module to newly forked processes".
 ///
@@ -514,6 +526,13 @@ fn swap_staged_module(name: &str, module_dir: &Path) -> Result<PathBuf> {
 /// next process fork: no daemon restart and no reboot.
 fn eligible_modules(arch: &str) -> Vec<(String, PathBuf)> {
     let mut found: Vec<(String, PathBuf)> = Vec::new();
+
+    // The master switch stands the whole host down, so every module row in the
+    // WebUI reports "not served by this runtime" instead of pretending to work.
+    if host_off() {
+        debug!("Zygisk host is switched off; serving no modules");
+        return found;
+    }
 
     let Ok(dir) = fs::read_dir(constants::PATH_MODULES_DIR) else {
         warn!(
@@ -785,6 +804,9 @@ pub fn apply_staged_update(tmp_path: Option<&str>, name: &str) -> Result<()> {
     initialize_globals(tmp_path)?;
     if !valid_module_id(name) {
         bail!("invalid module id: {name}");
+    }
+    if host_off() {
+        bail!("the Zygisk host is switched off; turn it back on before applying a staged update");
     }
     if !staged_update_ready(name) {
         bail!("module {name} has no staged update");

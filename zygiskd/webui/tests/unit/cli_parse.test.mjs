@@ -29,8 +29,10 @@ const STATUS_OUTPUT = [
 	"\tModules (2):",
 	"\t\tplayintegrityfix",
 	"@@modules",
-	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix attestation|0|0",
-	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox|1|1",
+	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix attestation|0|0|1|0|1",
+	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox|1|1|1|1|0",
+	// A row from a runtime that predates the served columns: no trailing fields.
+	"M|old_module|Old Module|1.0|someone|1|0|older runtime|0|0",
 	"@@fn",
 	"F|net_guard|Network Guard|1.0|app|com.bank.*|enabled",
 ].join("\n");
@@ -44,9 +46,9 @@ describe("parseStatus", () => {
 		assert.equal(state.keys.workdir, "/data/adb/ezzzygisk");
 	});
 
-	test("splits module rows into all ten fields", () => {
-		assert.equal(state.modules.length, 2);
-		const [first, second] = state.modules;
+	test("splits module rows into every field", () => {
+		assert.equal(state.modules.length, 3);
+		const [first, second, legacy] = state.modules;
 		assert.deepEqual(first, {
 			id: "playintegrityfix",
 			name: "Play Integrity Fix",
@@ -57,10 +59,17 @@ describe("parseStatus", () => {
 			desc: "Fix attestation",
 			pendingUpdate: false,
 			userDisabled: false,
+			so64: true,
+			so32: false,
+			served: true,
 		});
 		// The staged-update and user-switch columns are independent flags.
 		assert.equal(second.pendingUpdate, true);
 		assert.equal(second.userDisabled, true);
+		// A module this runtime cannot serve says so, and a row from an older
+		// runtime keeps its switch instead of disappearing.
+		assert.equal(second.served, false);
+		assert.equal(legacy.served, true);
 	});
 
 	test("reads FN rows", () => {

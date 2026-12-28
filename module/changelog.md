@@ -4,6 +4,31 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **The boot-loop fail-safe is gone.** The module used to count consecutive
+    boots that never reported `sys.boot_completed` and, at three, latch
+    `injection_disabled`: from then on the monitor exited before doing any work,
+    nothing was injected into any process, and every Zygisk module reported that
+    there was no Zygisk. The only way out was reinstalling the module, because
+    the installer was the only thing that deleted the flag. That is a worse
+    failure than the one it was guarding against: a device that boots fine and
+    silently runs nothing. The counter, the latch, the monitor's refusal to
+    start and the health witness that cleared the counter are all removed. What
+    guards a bad boot now is the root manager's own boot-loop protection and the
+    monitor's per-boot start cap; nothing of ours silently stops injecting.
+
+*   **The Zygisk host switch now actually switches the host.** It was a flag
+    file only the WebUI read: turning it off hid the per-module switches and
+    changed nothing else, so modules kept loading with the host "off". Off now
+    means the daemon serves no module at all and the hot-plug actions refuse to
+    run, which is what the switch has always claimed to do.
+
+*   **Module rows say when this runtime cannot serve them.** The Modules tab
+    used to show a switch for every module with a Zygisk library, including
+    modules the running daemon cannot load: one whose only library is for an ABI
+    this install has no daemon for, or one waiting in `modules_update` for the
+    root manager's swap. Those rows now read "not served by this runtime" or
+    "Update staged" and carry no switch, instead of a switch that does nothing.
+
 *   **Revert-only is opt-in, and off in this build.** `touch
     /data/adb/ezzzygisk/revert_only` and reboot to turn it on. Two things are
     still open about it. Its unmount is global on purpose, in the namespace init

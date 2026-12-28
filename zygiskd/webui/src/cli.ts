@@ -77,9 +77,17 @@ export const STATUS_SCRIPT = [
 	// stopped. Match all three names.
 	'echo "daemon=$(pidof zygiskd zygiskd64 zygiskd32 >/dev/null 2>&1 && echo 1 || echo 0)"',
 	'echo "workdir=$W"',
-	// Hot-plug master switch: off (WORKDIR/hotplug_off present) means the
-	// Modules tab only lists modules instead of offering a switch per module.
-	'echo "hotplug=$([ -f "$W/hotplug_off" ] && echo 0 || echo 1)"',
+	// Zygisk host master switch: off (WORKDIR/hotplug_off present) stands the
+	// whole host down, so the daemon serves no module at all. The same flag
+	// decides whether the Modules tab offers a switch per module.
+	'host=0; [ -f "$W/hotplug_off" ] || host=1',
+	'echo "hotplug=$host"',
+	// Which daemons this install carries. A module can only be served by a
+	// daemon whose ABI it ships a library for, and the rows below say so
+	// instead of offering a switch that cannot work.
+	'd64=0; [ -x "$MOD/bin/zygiskd64" ] && d64=1',
+	'd32=0; [ -x "$MOD/bin/zygiskd32" ] && d32=1',
+	'echo "d64=$d64"; echo "d32=$d32"',
 	// Built-in Zygisk state, read from the root manager's own settings, the same
 	// thing the manager app reads. The module stands down when it is on, and the
 	// banner explains why nothing of it is running. KernelSU and APatch have no
@@ -136,7 +144,19 @@ export const STATUS_SCRIPT = [
 	// The user's own switch: present means "stop serving this module to newly
 	// forked processes".
 	'    off=0; [ -f "$W/disabled/$id" ] && off=1',
-	'    echo "M|$id|$nm|$ver|$au|$zy|$dis|$ds|$pend|$off"',
+	// Which ABIs the module actually ships in the directory the daemon scans,
+	// and whether this install can serve it at all: the host must be on, the
+	// module must not be disabled by the root manager, no staged update may be
+	// waiting for the swap, and a daemon for one of its ABIs must exist. A row
+	// that cannot be served is marked, not given a switch that does nothing.
+	'    s64=0; [ -f "$ad/zygisk/arm64-v8a.so" ] && s64=1',
+	'    s32=0; [ -f "$ad/zygisk/armeabi-v7a.so" ] && s32=1',
+	'    served=0',
+	'    if [ "$pend" = 0 ] && [ "$dis" = 0 ] && [ "$host" = 1 ]; then',
+	'      { [ "$s64" = 1 ] && [ "$d64" = 1 ]; } && served=1',
+	'      { [ "$s32" = 1 ] && [ "$d32" = 1 ]; } && served=1',
+	'    fi',
+	'    echo "M|$id|$nm|$ver|$au|$zy|$dis|$ds|$pend|$off|$s64|$s32|$served"',
 	"  done",
 	'echo "@@fn"',
 	'  fids=""',
