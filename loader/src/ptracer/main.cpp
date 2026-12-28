@@ -22,8 +22,15 @@ using namespace std::string_view_literals;
 const char *const kWorkDirectory = WORK_DIRECTORY;
 
 // The main entry point for the monitoring process.
-void init_monitor() {
-    LOGI("Ezz Zygisk %s", ZKSU_VERSION);
+//
+// `late_load` is set only when the bootstrap was entered from late-load.sh (a
+// KernelSU LKM appearing after post-fs-data). Only then may the monitor kill a
+// zygote that is already running, because only then is one running: on a normal
+// boot post-fs-data runs before init ever execs zygote, and killing a live
+// zygote there would restart Android from inside the monitor. Every start that
+// did that turned a working phone into a boot loop.
+void init_monitor(bool late_load) {
+    LOGI("Ezz Zygisk %s (late_load=%d)", ZKSU_VERSION, late_load ? 1 : 0);
 
     // Boot-loop fail-safe: zygisk-init.sh latches this flag after several
     // consecutive boots that never proved healthy (service.sh's health
@@ -37,12 +44,27 @@ void init_monitor() {
         return;
     }
 
+    // One monitor, ever. The startup script checks this too, but a second
+    // monitor must not exist even if it is started by hand: two of them fight
+    // over init and each start can respawn zygote.
+    std::string pid_file = zygiskd::GetTmpPath() + "/monitor.pid";
+    if (FILE *f = fopen(pid_file.c_str(), "r")) {
+        long other = 0;
+        if (fscanf(f, "%ld", &other) == 1 && other > 0 && other != getpid() &&
+            kill(static_cast<pid_t>(other), 0) == 0) {
+            fclose(f);
+            LOGE("a monitor is already running (pid %ld); not starting a second one", other);
+            return;
+        }
+        fclose(f);
+    }
+
     // All logic is now encapsulated in an AppMonitor instance.
     AppMonitor monitor;
     if (!monitor.prepare_environment()) {
         exit(1);
     }
-    monitor.run();
+    monitor.run(late_load);
 
     LOGI("exit");
 }
@@ -112,7 +134,7 @@ void arm_zygote_resume_guard(pid_t pid) {
 }  // namespace
 
 static void print_usage(const char *tool_name);
-static int handle_monitor();
+static int handle_monitor(int argc, char **argv);
 static int handle_trace(int argc, char **argv);
 static int handle_ctl(int argc, char **argv);
 static int handle_version();
@@ -136,7 +158,7 @@ int main(int argc, char **argv) {
     // Delegate to the appropriate handler based on the command.
     const auto command = std::string_view(argv[1]);
     if (command == "monitor"sv) {
-        return handle_monitor();
+        return handle_monitor(argc, argv);
     } else if (command == "trace"sv) {
         return handle_trace(argc, argv);
     } else if (command == "ctl"sv) {
@@ -167,9 +189,10 @@ static void print_usage(const char *tool_name) {
  *
  * Initializes the Zygote monitoring daemon.
  */
-static int handle_monitor() {
+static int handle_monitor(int argc, char **argv) {
     printf("starting monitor mode...\n");
-    init_monitor();
+    const bool late_load = argc >= 3 && std::string_view(argv[2]) == "--late-load"sv;
+    init_monitor(late_load);
     // This function is long-running and typically won't return here.
     return EXIT_SUCCESS;
 }
@@ -197,7 +220,8 @@ static int handle_trace(int argc, char **argv) {
         return EXIT_FAILURE;
     }
     pid_t pid = static_cast<pid_t>(pid_val);
-    printf("preparing to trace PID: %d\n", pid);
+    constexpr const char *kAbi = LP_SELECT("32", "64");
+    printf("preparing to trace PID: %d (%s-bit)\n", pid, kAbi);
 
     // The monitor froze this zygote with SIGSTOP before handing it over. If this
     // process goes away without resuming it, zygote stays stopped for good: init
@@ -208,7 +232,11 @@ static int handle_trace(int argc, char **argv) {
 
     // Handle optional --restart flag.
     if (argc >= 4 && argv[3] == "--restart"sv) {
-        printf("zygote restart requested...\n");
+        // This only tells the daemon that a new zygote generation exists so it
+        // can drop companion sockets belonging to the old one. It does not
+        // restart anything: the old wording said it did, which read as if a
+        // failed trace had asked for another zygote restart.
+        printf("telling the daemon a zygote generation started (%s-bit)...\n", kAbi);
         zygiskd::ZygoteRestart();
     }
 
@@ -222,9 +250,9 @@ static int handle_trace(int argc, char **argv) {
         // and this line in logcat and in /data/adb/ezzzygisk/ezzzygisk.log
         // says why.
         fprintf(stderr,
-                "error: failed to trace zygote (pid %d); leaving it running without the "
-                "runtime instead of killing it\n",
-                pid);
+                "error: failed to trace zygote (pid %d, %s-bit); leaving it running without "
+                "the runtime instead of killing it\n",
+                pid, kAbi);
         LOGE("injection failed for zygote pid %d; leaving zygote alive un-injected (no kill, no loop)",
              pid);
         // The monitor froze this zygote with SIGSTOP before the hand-over, and
@@ -234,7 +262,7 @@ static int handle_trace(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    printf("successfully attached and injected into PID: %d\n", pid);
+    printf("successfully attached and injected into PID: %d (%s-bit)\n", pid, kAbi);
     return EXIT_SUCCESS;
 }
 

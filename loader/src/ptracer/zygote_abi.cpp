@@ -119,7 +119,9 @@ const char* ZygoteAbiManager::check_and_prepare_injection() {
         return nullptr;
     }
     if (!ensure_daemon_created()) {
-        monitor_.request_stop("daemon not running");
+        // Do not stop the whole monitor for one ABI: with two zygotes served, a
+        // daemon that cannot start for one of them must not take the other one
+        // down. The caller decides (see handleExecEvent).
         return nullptr;
     }
     return tracer_path_;

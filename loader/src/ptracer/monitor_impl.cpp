@@ -241,7 +241,7 @@ bool AppMonitor::prepare_environment() {
     return true;
 }
 
-void AppMonitor::run() {
+void AppMonitor::run(bool late_load) {
     if (!socket_handler_.Init()) {
         request_exit();
         return;
@@ -250,11 +250,22 @@ void AppMonitor::run() {
         request_exit();
         return;
     }
+    // Only a late-loaded root needs this: it appears after zygote has already
+    // started, so there is a zygote that would never be injected unless it is
+    // respawned. On the normal path this must NOT run. A monitor that kills the
+    // zygote every time it starts turns every restart of the monitor into an
+    // Android restart, and a monitor started more than once per boot then kills
+    // zygote forever: the device never finishes booting.
+    //
     // Must run after ptrace_handler_.Init() has seized init with
     // PTRACE_O_TRACEFORK, so a kill here is guaranteed to be observed as a
     // fresh fork+exec once init respawns zygote.
-    for (auto *manager : managers_) {
-        if (manager->enabled()) kill_stale_zygote_if_running(manager->program_path_);
+    if (late_load) {
+        for (auto *manager : managers_) {
+            if (manager->enabled()) kill_stale_zygote_if_running(manager->program_path_);
+        }
+    } else {
+        LOGI("normal start: not touching a running zygote (that is the late-load path)");
     }
     if (!event_loop_.Init()) {
         request_exit();
@@ -760,8 +771,25 @@ bool AppMonitor::SigChldHandler::handleExecEvent(int pid, int &status) {
             break;  // Not one of the zygotes this install serves.
         }
 
+        // One hand-off per zygote generation: a pid that already went through
+        // this is the same process exec'ing again, and handing it over twice
+        // would stop it twice and inject twice.
+        if (pid == manager->last_target_pid()) {
+            LOGW("zygote pid %d (abi %s) already handed over; not doing it twice", pid,
+                 manager->abi_name_);
+            break;
+        }
+        manager->set_last_target_pid(pid);
+
+        // stderr, not stdout: unbuffered, so the log file shows these in the
+        // order they happened instead of in per-process blocks at exit.
+        fprintf(stderr, "[monitor] abi %s: %s (pid %d) -> hand-off\n", manager->abi_name_,
+                program.c_str(), pid);
+
         const char *tracer = manager->check_and_prepare_injection();
         if (tracer == nullptr) {
+            fprintf(stderr, "[monitor] abi %s: no injector for pid %d; leaving it running\n",
+                    manager->abi_name_, pid);
             LOGE("failed to prepare injector for target %d (abi %s)", pid, manager->abi_name_);
             // On a single-ABI install this is the old behaviour: stop tracing so
             // a failing injection cannot keep the device in a boot loop. With

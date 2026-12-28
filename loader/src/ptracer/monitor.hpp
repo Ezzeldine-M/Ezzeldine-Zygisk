@@ -114,7 +114,11 @@ public:
 
     // Public Lifecycle Methods
     bool prepare_environment();
-    void run();
+    // `late_load` allows killing a zygote that is already running. Only a
+    // late-loaded root (KernelSU LKM) needs that; on a normal boot post-fs-data
+    // starts the monitor before init execs zygote, so there is nothing to kill
+    // and killing one would restart Android from inside the monitor.
+    void run(bool late_load = false);
 
     // Public Interface for state changes and notifications
     void update_status();

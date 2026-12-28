@@ -167,6 +167,29 @@ ezz_start_monitor() {
     chmod 0755 "$_mon" 2>/dev/null
   fi
 
+  # ── Start budget ────────────────────────────────────────────────────────────
+  # One monitor per boot is the design; two is the ceiling, for the case where
+  # the first died before it could do anything. Anything beyond that is a
+  # runtime restarting itself, and a monitor that restarts in a loop is a device
+  # that never boots: each start re-seizes init and can respawn zygote, so the
+  # loop feeds itself. Refusing here breaks the cycle and leaves the phone
+  # booted without the runtime, which is the failure the user can recover from.
+  _boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+  _starts_file="$TMP_PATH/monitor_starts"
+  _starts_boot="$TMP_PATH/monitor_starts_boot"
+  if [ -n "$_boot_id" ] && [ "$(cat "$_starts_boot" 2>/dev/null)" != "$_boot_id" ]; then
+    echo "$_boot_id" > "$_starts_boot" 2>/dev/null
+    echo 0 > "$_starts_file" 2>/dev/null
+  fi
+  _starts=$(cat "$_starts_file" 2>/dev/null)
+  case "$_starts" in ''|*[!0-9]*) _starts=0 ;; esac
+  if [ "$_starts" -ge 2 ]; then
+    ezz_log "REFUSING to start the monitor: it has already started $_starts times this boot (boot_id $_boot_id). A monitor that keeps starting can keep respawning zygote, which is a boot loop. Staying out of the way; reboot to try again."
+    return 1
+  fi
+  _starts=$((_starts + 1))
+  echo "$_starts" > "$_starts_file" 2>/dev/null
+
   # Which ABIs this install carries. One monitor serves both: a 64-bit device
   # runs a 32-bit zygote (pid "zygote") as well as zygote64 whenever it has
   # 32-bit apps, and only one process can ptrace init, so the 64-bit monitor
@@ -184,8 +207,13 @@ ezz_start_monitor() {
   # "open original prop" and reports nothing else.
   cd "$MODDIR" 2>/dev/null || ezz_log "WARN: cannot cd to $MODDIR; the monitor may not find its own files"
 
-  ezz_log "starting monitor: $_mon monitor (cwd $(pwd 2>/dev/null), workdir $TMP_PATH)"
-  "$_mon" monitor >>"$EZZ_LOG" 2>&1 &
+  # Only a late-loaded root may kill a zygote that is already running. On a
+  # normal boot post-fs-data runs before init execs zygote, so there is nothing
+  # to kill, and a kill there would restart Android from inside the monitor.
+  _late_arg=""
+  [ "${EZZ_LATE_LOAD:-0}" = "1" ] && _late_arg="--late-load"
+  ezz_log "starting monitor: $_mon monitor $_late_arg (start $_starts this boot, cwd $(pwd 2>/dev/null), workdir $TMP_PATH)"
+  "$_mon" monitor $_late_arg >>"$EZZ_LOG" 2>&1 &
   _pid=$!
   echo "$_pid" > "$TMP_PATH/monitor.pid" 2>/dev/null
 

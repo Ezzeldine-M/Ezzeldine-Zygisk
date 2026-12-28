@@ -10,4 +10,10 @@
 MODDIR=${0%/*}
 cd "$MODDIR"
 
+# A late-loaded root appears after post-fs-data, so a zygote is already running
+# and would never be injected unless it is respawned. This flag is the only
+# thing that lets the monitor kill one.
+EZZ_LATE_LOAD=1
+export EZZ_LATE_LOAD
+
 . "$MODDIR/zygisk-init.sh"

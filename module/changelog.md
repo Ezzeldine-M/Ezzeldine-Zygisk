@@ -4,6 +4,25 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **A monitor restart can no longer become a boot loop.** The device log from
+    a failed boot showed the same cycle ten times: a monitor started, killed the
+    running zygotes, handed one over, failed the other, and then a new monitor
+    started and did it again, killing zygote every time. Each of those starts
+    killed zygote on purpose, because the monitor treated every start as a
+    late-load and killed any zygote that was already running. That is only ever
+    right for a root that appears after boot (KernelSU LKM): on a normal boot
+    post-fs-data runs before init execs zygote, so there is nothing to kill, and
+    a kill there restarts Android from inside the monitor. Now the kill happens
+    only when the bootstrap was entered from `late-load.sh`, and three more
+    guards sit on top: the monitor refuses to start when another one is already
+    alive, the startup script allows two starts per boot and then refuses with a
+    line in the log, and a zygote pid is handed over at most once. One ABI's
+    daemon failing to start also no longer stops the whole monitor. Finally, the
+    injector's messages now name the ABI and no longer claim to request a zygote
+    restart, and the monitor writes its hand-off and failure lines to stderr so
+    the log shows them in the order they happened instead of in per-process
+    blocks at exit.
+
 *   **The boot can no longer hang on the logo.** Three ways the module could stop
     a boot were found and closed. First, a clean namespace was built with
     `unshare(CLONE_NEWNS)` and then unmounted into, without first making the tree

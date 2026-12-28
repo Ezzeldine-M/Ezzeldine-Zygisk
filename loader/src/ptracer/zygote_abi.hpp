@@ -50,6 +50,11 @@ public:
 
     const char* tracer_path() const { return tracer_path_; }
 
+    // The last pid this ABI handed to the injector, so the same process is
+    // never stopped and injected twice.
+    pid_t last_target_pid() const { return last_target_pid_; }
+    void set_last_target_pid(pid_t pid) { last_target_pid_ = pid; }
+
     const char* const abi_name_;
     const std::string program_path_;
 
@@ -59,6 +64,7 @@ private:
 
     bool enabled_ = false;
     bool gave_up_ = false;
+    pid_t last_target_pid_ = -1;
     Status status_;
     StartCounter counter;
 
