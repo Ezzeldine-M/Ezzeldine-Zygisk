@@ -135,6 +135,14 @@ fn handle_connection(mut stream: UnixStream, context: Arc<AppContext>) -> Result
             context
                 .mount_manager
                 .save_mount_namespace(pid, MountNamespace::CleanStrict)?;
+            // The namespace as it is right now, module mounts included. It has
+            // to be captured before zygote loses them: a trusted app, and the
+            // root manager itself, setns back into this one to get its modules.
+            // Root is never cleaned, so this is a plain handle on the live
+            // namespace.
+            context
+                .mount_manager
+                .save_mount_namespace(pid, MountNamespace::Root)?;
         }
         DaemonSocketAction::PingHeartbeat => {
             let value = constants::ZYGOTE_INJECTED;

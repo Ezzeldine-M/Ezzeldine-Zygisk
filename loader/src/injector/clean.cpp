@@ -2,8 +2,15 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <string_view>
+#include <vector>
+
+#include <sys/mount.h>
 
 #include <lsplt.hpp>
 
@@ -365,4 +372,99 @@ size_t sanitize_kernel_info_in_buffer(char *buf, size_t nbytes) {
         }
     }
     return nbytes;
+}
+
+// ---------------------------------------------------------------------------
+// Revert-only: take the module tree out of the namespace zygote shares
+//
+// The per-app switch hides the mounts from one process at a time, which leaves
+// everything that does not go through that switch untouched: a helper process,
+// an isolated service, a child started before specialization. NeoZygisk's
+// answer, and OnyxZygisk's default, was the other way round: unmount the module
+// tree from zygote itself, once, so no process anywhere inherits it, and let a
+// trusted app setns back into a cached copy of the namespace to get its modules
+// again.
+//
+// That unmount happens in the namespace init shares, so it cannot be contained
+// by a private namespace: this is the one place in the runtime where an unmount
+// is global on purpose. It is therefore kept as narrow as it can be. Only the
+// module tree is removed, by the structural rule (a mount whose root is inside
+// the module tree, or a mount point inside it), never the root solution's own
+// mounts, and never anything under /product, which carries the zygote resource
+// overlay on some devices.
+//
+// Returns the number of mounts removed; 0 means there was nothing to do, which
+// is what every later call in the same boot sees.
+int unmount_module_tree_in_current_namespace() {
+    FILE *f = fopen("/proc/self/mountinfo", "r");
+    if (f == nullptr) {
+        PLOGE("open /proc/self/mountinfo");
+        return 0;
+    }
+
+    struct Target {
+        int id;
+        std::string path;
+    };
+    std::vector<Target> targets;
+
+    char line[4096];
+    while (fgets(line, sizeof(line), f) != nullptr) {
+        // mountinfo: id parent major:minor root mountpoint options [optional] - fstype source super
+        // The first six fields are fixed, and only the root and the mount point
+        // matter here. Optional fields may contain spaces (escaped as \040),
+        // which shifts the later fields but never the first six.
+        std::vector<std::string> fields;
+        std::string current;
+        for (const char *p = line; *p != '\0'; ++p) {
+            if (*p == ' ' || *p == '\n') {
+                if (!current.empty()) {
+                    fields.push_back(current);
+                    current.clear();
+                }
+                if (*p == '\n') break;
+            } else {
+                current.push_back(*p);
+            }
+        }
+        if (fields.size() < 6) continue;
+
+        const std::string &root = fields[3];
+        const std::string &mount_point = fields[4];
+
+        const bool in_module_tree =
+            root.rfind("/adb/modules", 0) == 0 || root.rfind("/data/adb/modules", 0) == 0 ||
+            mount_point == "/data/adb/modules" ||
+            mount_point.rfind("/data/adb/modules/", 0) == 0;
+        if (!in_module_tree) continue;
+
+        // The zygote resource overlay lives under /product on some devices and
+        // must survive, or zygote loses its own resources.
+        if (mount_point.rfind("/product", 0) == 0) {
+            LOGW("not unmounting %s: under /product", mount_point.c_str());
+            continue;
+        }
+
+        int id = atoi(fields[0].c_str());
+        targets.push_back({id, mount_point});
+    }
+    fclose(f);
+
+    // Deepest first: a mount whose parent is also going must go before it.
+    std::sort(targets.begin(), targets.end(),
+              [](const Target &a, const Target &b) { return a.id > b.id; });
+
+    int removed = 0;
+    for (const auto &target : targets) {
+        if (umount2(target.path.c_str(), MNT_DETACH) == 0) {
+            ++removed;
+        } else {
+            LOGE("failed to unmount %s: %s", target.path.c_str(), strerror(errno));
+        }
+    }
+    if (removed > 0) {
+        LOGI("removed %d module mount(s) from the shared namespace; trusted apps regain them by setns",
+             removed);
+    }
+    return removed;
 }

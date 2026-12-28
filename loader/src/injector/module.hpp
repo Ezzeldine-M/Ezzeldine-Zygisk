@@ -334,6 +334,14 @@ struct HookContext {
     bool should_spoof_maps = false;
     bool should_unmap = false;
     bool skip_hooking_unloader = false;
+    /// Set once the revert-only step has been evaluated for this zygote, so a
+    /// missing Root namespace is not retried on every app fork.
+    bool zygote_unmount_checked = false;
+    /// Set once the module tree has been unmounted from the namespace zygote
+    /// shares with init (revert-only). Trusted apps then setns back into the
+    /// cached Root namespace to get their modules; a denylisted app inherits
+    /// the clean table and needs no switch at all.
+    bool zygote_unmounted = false;
     jint MODIFIER_NATIVE = 0;
     jmethodID member_getModifiers = nullptr;
     std::vector<lsplt::MapInfo> cached_map_infos = {};

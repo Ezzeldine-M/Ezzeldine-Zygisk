@@ -42,4 +42,9 @@ size_t sanitize_unix_sockets_in_buffer(char *buf, size_t nbytes);
 /// artifacts a kernel-level root leaves behind that no namespace can remove.
 size_t sanitize_kernel_info_in_buffer(char *buf, size_t nbytes);
 
+/// Unmounts the module tree from the namespace this process is in. Called once
+/// per zygote, in the shared namespace, so nothing that inherits zygote can see
+/// the module mounts. Returns how many mounts were removed.
+int unmount_module_tree_in_current_namespace();
+
 void send_seccomp_event_if_needed();

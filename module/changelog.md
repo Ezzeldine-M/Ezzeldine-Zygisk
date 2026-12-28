@@ -4,6 +4,23 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **Revert-only: the module tree leaves zygote itself, once per boot.** The
+    per-app switch only ever cleaned the processes that go through
+    specialization, which left every helper, isolated service and early child
+    inheriting zygote's mounted table. OnyxZygisk's default did the opposite and
+    that is the shape that worked on this device: at the first app fork the
+    module tree is unmounted from the namespace zygote shares with init, once,
+    so nothing that inherits zygote can see the module mounts at all. The
+    namespace as it was before that unmount is cached first, and every trusted
+    app, the root manager and any root-granted app switches back into it at its
+    own unshare, so they keep their modules. The step only runs when that cached
+    copy exists; without it the runtime keeps the per-app switch instead of
+    silently dropping modules for every app. Only the module tree is removed
+    globally, never the root solution's own mounts, and anything under
+    `/product` is skipped so the zygote resource overlay survives. The strict
+    whitelist still runs per app on top of it, so a whitelist mistake can still
+    only cost the app it was applied to.
+
 *   **APEX mounts stay in the strict namespace.** The first whitelist build
     treated any loop device as a root manager's module image and dropped it.
     Every Android device mounts each APEX from a loop device, so that rule took

@@ -553,10 +553,39 @@ void ZygiskContext::nativeForkSystemServer_post() {
     fork_post();
 }
 
+/// Revert-only, upstream's default: once per zygote, take the module tree out
+/// of the namespace zygote shares with init, so nothing that inherits zygote can
+/// see the module mounts at all, including a helper or an isolated process that
+/// never goes through specialization. Trusted apps get their modules back by
+/// switching into the copy of the namespace that was cached before this.
+///
+/// Only performed when that copy exists: without it a trusted app could not
+/// regain its modules, and a runtime that silently drops modules for every app
+/// is worse than one that hides per process. The unmount itself is the module
+/// tree rule only, never the root solution's own mounts, and it skips /product,
+/// which carries the zygote resource overlay on some devices.
+static void maybe_unmount_module_tree_from_zygote() {
+    if (g_hook == nullptr || g_hook->zygote_unmounted || g_hook->zygote_unmount_checked) return;
+    g_hook->zygote_unmount_checked = true;
+
+    int fd = zygiskd::UpdateMountNamespace(zygiskd::MountNamespace::Root);
+    if (fd < 0) {
+        LOGW("revert-only skipped: no cached root namespace, keeping the per-app switch");
+        return;
+    }
+    close(fd);
+
+    const int removed = unmount_module_tree_in_current_namespace();
+    g_hook->zygote_unmounted = true;
+    LOGI("revert-only active: %d module mount(s) removed from the namespace zygote shares", removed);
+}
+
 void ZygiskContext::nativeForkAndSpecialize_pre() {
     process = env->GetStringUTFChars(args.app->nice_name, nullptr);
     LOGV("pre forkAndSpecialize [%s]", process);
     flags |= APP_FORK_AND_SPECIALIZE;
+
+    maybe_unmount_module_tree_from_zygote();
 
     // Zygote keeps its module mounts for its whole life. Hiding them is the
     // per-process job of the unshare hook in hook.cpp, so there is nothing to

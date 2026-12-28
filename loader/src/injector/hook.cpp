@@ -128,14 +128,18 @@ DCL_HOOK_FUNC(ssize_t, read, int fd, void *buf, size_t count) {
 // namespace. Zygote is never unmounted, so every other process simply inherits
 // zygote's mounts and needs no work here.
 //
-// One list, one promise. An app on the root manager's per-app hiding list gets
-// the strict clean namespace: the module tree and the root solution's own
-// mounts both go, because its mount table is the last thing a detector inside
-// it can read. The modules are still injected into that process, so LSPosed and
-// everything else keep working in it; the hiding is about what the process can
-// see, not about what runs in it. The narrow namespace is only a fallback for
-// the case where the strict one could not be cached: an app that at least loses
-// the module mounts is better than one that sees all of them.
+// Three cases now, and they compose:
+// - Revert-only already took the module tree out of the namespace zygote shares
+//   (module.cpp), so a denylisted app inherits a table without it and the switch
+//   below only has to deal with the root solution's own mounts.
+// - A denylisted app gets the strict clean namespace: everything a stock device
+//   would not have at that point is gone. The modules are still injected into
+//   that process, so LSPosed and everything else keep working in it; the hiding
+//   is about what the process can see, not about what runs in it. The narrow
+//   namespace is only a fallback for when the strict one could not be cached.
+// - Everyone else, the root manager and root-granted apps included, switches
+//   back into the namespace captured before the revert-only unmount, so they
+//   keep their modules.
 //
 // The root manager and any app the user granted root are never switched, even
 // when the root solution's denylist names a package that shares their uid.
@@ -155,6 +159,15 @@ DCL_HOOK_FUNC(static int, unshare, int flags) {
             } else {
                 ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
             }
+        } else if (g_hook->zygote_unmounted) {
+            // Revert-only: the module tree was taken out of the namespace
+            // zygote shares, so this process inherited a table without it. A
+            // trusted app (and the root manager) gets its modules back by
+            // switching into the copy of the namespace that was cached before
+            // the unmount. If that copy is missing the process simply runs
+            // without module mounts, which is why the unmount is only ever
+            // performed when the copy exists.
+            ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Root);
         }
     }
 
