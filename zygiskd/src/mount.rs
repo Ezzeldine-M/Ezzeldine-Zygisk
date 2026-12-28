@@ -15,6 +15,7 @@ use std::ffi::CString;
 use std::fs;
 use std::io::Error;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
+use std::path::Path;
 use std::sync::OnceLock;
 
 /// Represents the mount namespaces the daemon manages.
@@ -262,15 +263,33 @@ impl MountNamespaceManager {
             let root = info.root.as_str();
             let mount_point = info.mount_point.to_str().unwrap_or("");
             let mount_source = info.mount_source.as_deref();
-            let strip = belongs_to_module_tree(root, mount_point, mount_source, module_device.as_deref())
-                || (level == CleanLevel::RootSolution
-                    && belongs_to_root_solution(
+            let strip = match level {
+                // The fallback namespace keeps the old, narrow rule: the module
+                // tree only.
+                CleanLevel::ModuleTree => {
+                    belongs_to_module_tree(root, mount_point, mount_source, module_device.as_deref())
+                }
+                // The strict namespace is a whitelist: a mount stays only if a
+                // stock device would have it, and everything else goes, whatever
+                // created it. `is_stock_mount` is the whole rule; the two older
+                // deny rules it starts with are the part that recognises a root
+                // solution's mounts by shape, and they are applied first so a
+                // mount cannot be whitelisted by looking innocent.
+                CleanLevel::RootSolution => {
+                    let root_solution = belongs_to_root_solution(
                         root,
                         mount_point,
                         mount_source,
                         &info.mount_options,
                         &info.super_options,
-                    ));
+                    );
+                    !is_stock_mount(
+                        mount_point,
+                        mount_source,
+                        root_solution || is_root_marker_mount(mount_point, mount_source),
+                    )
+                }
+            };
             if strip {
                 unmount_targets.push(info);
             }
@@ -281,7 +300,10 @@ impl MountNamespaceManager {
 
         for target in unmount_targets {
             let path = target.mount_point.to_str().unwrap_or("");
-            debug!("Unmounting {} (mnt_id: {})", path, target.mnt_id);
+            debug!(
+                "Unmounting {} (mnt_id: {}, type {})",
+                path, target.mnt_id, target.fs_type
+            );
             if let Ok(path_cstr) = CString::new(path.to_string()) {
                 unsafe {
                     if libc::umount2(path_cstr.as_ptr(), libc::MNT_DETACH) == -1 {
@@ -289,6 +311,16 @@ impl MountNamespaceManager {
                     }
                 }
             }
+        }
+
+        // A root solution can leave files behind that were never mounts: the
+        // `su` binary, its init script, a leftover directory. Unmounting does
+        // nothing to those, so the strict level covers them by over-mounting an
+        // empty tmpfs over the directory, or /dev/null over the file, inside
+        // this private namespace. The real filesystem is untouched, and only
+        // this namespace sees the empty version.
+        if level == CleanLevel::RootSolution {
+            hide_root_artifacts();
         }
         Ok(())
     }
@@ -372,6 +404,227 @@ const ROOT_SOLUTION_MOUNT_PREFIXES: [&str; 1] = ["/product/bin"];
 /// KernelSU family: `KSU`/`KernelSU`, APatch: `APatch`, kpatch: `kpatch`).
 const ROOT_SOLUTION_SOURCES: [&str; 6] =
     ["magisk", "ksu", "kernelsu", "apatch", "kpatch", "folkpatch"];
+
+/// Mount points a stock Android device has in an app's mount table, as exact
+/// points. Anything mounted at one of these is what the device shipped with.
+const STOCK_MOUNT_POINTS: [&str; 30] = [
+    "/",
+    "/acct",
+    "/apex",
+    "/bionic",
+    "/bugreports",
+    "/cache",
+    "/config",
+    "/data",
+    "/data_mirror",
+    "/dev",
+    "/efs",
+    "/linkerconfig",
+    "/metadata",
+    "/mnt",
+    "/oem",
+    "/odm",
+    "/optics",
+    "/persist",
+    "/prism",
+    "/proc",
+    "/product",
+    "/second_stage_resources",
+    "/spay",
+    "/storage",
+    "/sys",
+    "/system",
+    "/system_dlkm",
+    "/system_ext",
+    "/vendor",
+    "/vendor_dlkm",
+];
+
+/// The prefixes that cover the per-user, per-service and per-package instances
+/// Android creates under a stock point. Kept as prefixes rather than a list of
+/// instances because those are created per boot and per user.
+const STOCK_MOUNT_PREFIXES: [&str; 12] = [
+    "/apex/",
+    "/data/",
+    "/data_mirror/",
+    "/dev/",
+    "/mnt/",
+    "/odm/",
+    "/proc/",
+    "/product/",
+    "/storage/",
+    "/sys/",
+    "/system/",
+    "/vendor/",
+];
+
+/// Mount points only a root solution creates. A mount here is never stock,
+/// whatever its source or type says.
+const ROOT_ONLY_POINTS: [&str; 9] = [
+    "/.magisk",
+    "/cache/.magisk",
+    "/debug_ramdisk",
+    "/magisk",
+    "/sbin",
+    "/su",
+    "/system/xbin",
+    "/vendor/xbin",
+    "/data/local/tmp",
+];
+
+/// Source strings that only a root solution uses, matched anywhere in the
+/// source path so a bind mount from inside one of them is caught too.
+const ROOT_SOURCE_MARKERS: [&str; 11] = [
+    "/data/adb",
+    "/data/local/tmp",
+    "/dev/block/loop",
+    "magisk",
+    "kernelsu",
+    "ksunext",
+    "sukisu",
+    "apatch",
+    "kpatch",
+    "folkpatch",
+    "ksu",
+];
+
+/// Whether a mount is one a root solution is known to add, by point or source
+/// shape alone. This runs before the whitelist, so a root mount cannot be kept
+/// by looking like something stock.
+fn is_root_marker_mount(mount_point: &str, mount_source: Option<&str>) -> bool {
+    if ROOT_ONLY_POINTS.contains(&mount_point) {
+        return true;
+    }
+    if mount_point.contains("/data/adb") {
+        return true;
+    }
+    if let Some(source) = mount_source {
+        let source = source.to_ascii_lowercase();
+        if ROOT_SOURCE_MARKERS.iter().any(|m| source.contains(*m)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The whitelist: a mount survives the strict namespace only if a stock device
+/// would have it at that point.
+///
+/// `denied` is the answer from the two structural deny rules that run first
+/// (the module tree rule and `belongs_to_root_solution`), so a mount that one
+/// of them already recognised as a root solution's is dropped here even when it
+/// sits at a stock point.
+///
+/// The decision is made from where a mount lives and what backs it, never from
+/// the name of the root solution, so a manager nobody has seen before is hidden
+/// by the same rule as the ones that are known: it has to put its mounts
+/// somewhere, and no stock device has a mount there.
+fn is_stock_mount(mount_point: &str, mount_source: Option<&str>, denied: bool) -> bool {
+    if denied {
+        return false;
+    }
+    if STOCK_MOUNT_POINTS.contains(&mount_point) {
+        return true;
+    }
+    if STOCK_MOUNT_PREFIXES
+        .iter()
+        .any(|prefix| mount_point.starts_with(*prefix))
+    {
+        return true;
+    }
+    if let Some(source) = mount_source {
+        // A real partition: the device's own block device, never a loop image.
+        if source.starts_with("/dev/block/") && !source.contains("loop") {
+            return true;
+        }
+        // A bind mount taken from inside a stock partition.
+        if ["/system", "/vendor", "/product", "/odm", "/apex", "/metadata"]
+            .iter()
+            .any(|root| source.starts_with(*root))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Paths a root solution leaves in the filesystem rather than in the mount
+/// table. Directories are over-mounted with an empty tmpfs, files with
+/// /dev/null, so the process sees nothing there while the real filesystem keeps
+/// them. Every one of these happens inside the private namespace only.
+const ARTIFACT_DIRS: [&str; 10] = [
+    "/.magisk",
+    "/cache/.magisk",
+    "/data/adb",
+    "/data/local/tmp",
+    "/data/unencrypted/adb",
+    "/debug_ramdisk",
+    "/magisk",
+    "/sbin",
+    "/system/xbin",
+    "/vendor/xbin",
+];
+
+const ARTIFACT_FILES: [&str; 7] = [
+    "/init.magisk.rc",
+    "/su",
+    "/system/bin/su",
+    "/system/etc/init/magisk.rc",
+    "/system/xbin/su",
+    "/vendor/bin/su",
+    "/vendor/xbin/su",
+];
+
+/// Hides the file-based leftovers of a root solution in the current namespace.
+fn hide_root_artifacts() {
+    for dir in ARTIFACT_DIRS {
+        if Path::new(dir).is_dir() {
+            overmount(dir, true);
+        }
+    }
+    for file in ARTIFACT_FILES {
+        if Path::new(file).exists() {
+            overmount(file, false);
+        }
+    }
+}
+
+/// Over-mounts one path inside the current namespace. A directory gets an empty
+/// tmpfs, a file gets /dev/null bound over it. Failure is logged and ignored: a
+/// path that cannot be hidden must not take the process down with it.
+fn overmount(path: &str, is_dir: bool) {
+    let Ok(target) = CString::new(path) else { return };
+    let (source, fs_type, flags, data) = if is_dir {
+        (
+            CString::new("tmpfs").unwrap(),
+            CString::new("tmpfs").unwrap(),
+            libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+            Some(CString::new("size=0").unwrap()),
+        )
+    } else {
+        (
+            CString::new("/dev/null").unwrap(),
+            CString::new("none").unwrap(),
+            libc::MS_BIND,
+            None,
+        )
+    };
+    let ret = unsafe {
+        libc::mount(
+            source.as_ptr(),
+            target.as_ptr(),
+            fs_type.as_ptr(),
+            flags,
+            data.as_ref()
+                .map_or(std::ptr::null(), |d| d.as_ptr() as *const libc::c_void),
+        )
+    };
+    if ret == 0 {
+        debug!("hid root artifact {path}");
+    } else {
+        debug!("could not hide {path}: {}", Error::last_os_error());
+    }
+}
 
 /// Whether a mountinfo entry is one the root solution put there itself.
 ///

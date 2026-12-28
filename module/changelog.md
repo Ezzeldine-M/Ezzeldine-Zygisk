@@ -4,6 +4,34 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **The strict namespace is a whitelist now, and it hides any root, not just
+    the ones it knows.** A denylisted app used to lose the module mounts and the
+    mounts a known root solution adds, which meant a manager nobody had written
+    a rule for could still leave something visible. The strict namespace is now
+    built the other way round: a mount stays only if a stock device would have
+    it at that point (the stock point set, a real partition device, or a bind
+    mount from inside a stock partition), and everything else is unmounted
+    whatever created it. A manager that keeps its modules in a loop image, in a
+    tmpfs at `/sbin`, in an overlay whose upper layer lives in `/data`, or in a
+    bind mount from a directory nobody has heard of is hidden by the same rule,
+    because no stock device has a mount at that point. On top of that, the
+    file-based leftovers a root can leave without mounting anything are
+    over-mounted inside the private namespace only: an empty tmpfs over `/sbin`,
+    `/debug_ramdisk`, `/data/adb`, `/.magisk`, `/magisk`, `/data/local/tmp` and
+    the vendor `xbin` directories, and `/dev/null` over any `su` binary and
+    Magisk's init scripts. The real filesystem is never touched.
+*   **What a kernel-level root leaves behind is hidden in what the app reads.**
+    A kernel root mounts nothing, so no namespace can remove it, but it does
+    leave text behind: the version string, the command line, the socket path in
+    `/proc/net/unix`. The read hook that already hid `TracerPid` and the maps
+    pathnames now also blanks the lines of `/proc/net/unix` that name this
+    module, and blanks the root markers in a buffer that reads like a kernel
+    version or a command line. A buffer that does not look like one of those is
+    left exactly as it was, so an app reading its own data never has a word
+    replaced. What remains out of reach is what the kernel answers to a syscall
+    rather than a read: a supercall or a patched syscall table cannot be hidden
+    from userspace, and this build does not pretend otherwise.
+
 *   **64-bit only on arm64, because the 32-bit hand-off killed the device.**
     Tombstones from a hung boot named the 32-bit zygote: two crashes of
     `/system/bin/app_process32` (`zygote_secondary`), both `SIGSEGV` on a null

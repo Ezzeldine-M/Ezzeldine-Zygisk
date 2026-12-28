@@ -32,4 +32,14 @@ size_t sanitize_tracer_pid_in_buffer(char *buf, size_t nbytes);
 /// shortened) byte count the caller should report as read.
 size_t sanitize_maps_in_buffer(char *buf, size_t nbytes);
 
+/// Blank any `/proc/net/unix` line whose socket path names this module. procfs
+/// is not namespaced, so a mount namespace cannot hide the path; the socket
+/// itself keeps working because the kernel does not read its own listing.
+size_t sanitize_unix_sockets_in_buffer(char *buf, size_t nbytes);
+
+/// Blank root markers (`magisk`, `kernelsu`, `apatch`, ...) in a buffer that
+/// reads like a kernel version string or a kernel command line. Those are the
+/// artifacts a kernel-level root leaves behind that no namespace can remove.
+size_t sanitize_kernel_info_in_buffer(char *buf, size_t nbytes);
+
 void send_seccomp_event_if_needed();

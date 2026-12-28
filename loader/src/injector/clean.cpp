@@ -273,3 +273,96 @@ size_t sanitize_maps_in_buffer(char *buf, size_t nbytes) {
     }
     return nbytes;
 }
+
+// ---------------------------------------------------------------------------
+// /proc/net/unix socket path hiding
+//
+// procfs is not namespaced: a mount namespace cannot hide a socket path, and
+// `/proc/net/unix` lists the path of every filesystem socket to any process
+// that can read it. The runtime keeps its sockets outside the work directory
+// for that reason, but the directory itself still names this module. So we
+// blank any line whose path names it: the socket stays usable (the kernel does
+// not care what a reader sees), the process simply cannot find it.
+//
+// Blanking a whole line keeps the buffer length identical, and a parser that
+// walks /proc/net/unix line by line skips a blank one the same way it skips a
+// header.
+size_t sanitize_unix_sockets_in_buffer(char *buf, size_t nbytes) {
+    if (buf == nullptr || nbytes == 0) return nbytes;
+
+    static constexpr std::string_view kMarkers[] = {
+        "/data/adb",
+        "ezzzygisk",
+    };
+
+    size_t i = 0;
+    while (i < nbytes) {
+        size_t line_end = i;
+        while (line_end < nbytes && buf[line_end] != '\n') ++line_end;
+
+        std::string_view line(buf + i, line_end - i);
+        bool matched = false;
+        for (auto m : kMarkers) {
+            if (line.find(m) != std::string_view::npos) {
+                matched = true;
+                break;
+            }
+        }
+        if (matched) {
+            for (size_t k = i; k < line_end; ++k) buf[k] = ' ';
+            LOGV("hid a socket path in /proc/net/unix at offset %zu", i);
+        }
+        i = (line_end < nbytes) ? line_end + 1 : line_end;
+    }
+    return nbytes;
+}
+
+// ---------------------------------------------------------------------------
+// Kernel strings a root solution leaves behind
+//
+// A kernel-level root does not mount anything, so no namespace can hide it.
+// What it does leave behind is text: the kernel version string, the command
+// line, and module names. Those are readable from userspace, and a detector
+// reads them exactly the way we do, through read(). So the same hook that hides
+// TracerPid and the maps pathnames also blanks the markers in a buffer that
+// looks like a kernel version or a command line.
+//
+// The check only fires when the buffer actually looks like one of those files,
+// so an app reading its own data never has a word replaced.
+static bool looks_like_kernel_info(std::string_view text) {
+    return text.find("Linux version ") != std::string_view::npos ||
+           text.find("androidboot.") != std::string_view::npos;
+}
+
+size_t sanitize_kernel_info_in_buffer(char *buf, size_t nbytes) {
+    if (buf == nullptr || nbytes == 0) return nbytes;
+
+    std::string_view text(buf, nbytes);
+    if (!looks_like_kernel_info(text)) return nbytes;
+
+    static constexpr std::string_view kMarkers[] = {
+        "magisk", "kernelsu", "ksunext", "sukisu", "apatch", "kpatch", "folkpatch",
+    };
+
+    for (size_t i = 0; i < nbytes; ++i) {
+        for (auto marker : kMarkers) {
+            if (i + marker.size() > nbytes) continue;
+            bool hit = true;
+            for (size_t k = 0; k < marker.size(); ++k) {
+                char c = buf[i + k];
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (c != marker[k]) {
+                    hit = false;
+                    break;
+                }
+            }
+            if (hit) {
+                for (size_t k = 0; k < marker.size(); ++k) buf[i + k] = ' ';
+                LOGV("hid a root marker in a kernel string at offset %zu", i);
+                i += marker.size() - 1;
+                break;
+            }
+        }
+    }
+    return nbytes;
+}

@@ -118,6 +118,8 @@ DCL_HOOK_FUNC(ssize_t, read, int fd, void *buf, size_t count) {
         size_t n = static_cast<size_t>(ret);
         sanitize_tracer_pid_in_buffer(b, n);
         sanitize_maps_in_buffer(b, n);
+        sanitize_unix_sockets_in_buffer(b, n);
+        sanitize_kernel_info_in_buffer(b, n);
     }
     return ret;
 }

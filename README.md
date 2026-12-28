@@ -50,12 +50,16 @@ umount-modules setting from its driver, APatch's `package_config` exclude column
 A root manager it does not recognise simply means no per-app hiding; the module
 logs it and carries on.
 
-The clean namespace is built by one structural rule: a mount is removed if it
-lives inside the module tree (`/adb/modules/...`, `/data/adb/modules/...`), and a
-second structural rule adds the root solution's own mounts (anything mounted from
-or on `/data/adb`, plus the solution's well-known tmpfs points). The root manager
-and any app you granted root are never switched or stripped, so root keeps working
-where it has to.
+The strict clean namespace is a whitelist: a mount stays only if a stock device
+has one at that point (a stock mount point, a real partition device, or a bind
+mount from inside a stock partition) and everything else is unmounted, whatever
+created it. That is what makes it work against a root nobody has written a rule
+for. On top of the mounts, the file-based leftovers are over-mounted inside the
+private namespace only (an empty tmpfs over `/sbin`, `/debug_ramdisk`,
+`/data/adb`, `/.magisk`; `/dev/null` over a `su` binary), and the read hook blanks
+the socket path in `/proc/net/unix` and the root markers in the kernel version
+and command line. The root manager and any app you granted root are never
+switched or stripped, so root keeps working where it has to.
 
 No traces in `/proc/self/maps`, no leaked mount points, no socket paths that name
 the module, no stale file descriptors.
