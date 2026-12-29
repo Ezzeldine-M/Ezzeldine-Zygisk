@@ -74,6 +74,13 @@ pub fn main(tmp_path: Option<&str>) -> Result<()> {
     info!("Welcome to Ezzeldine Zygisk ({}) !", ZKSU_VERSION);
 
     initialize_globals(tmp_path)?;
+    // The master switch is only readable once the work directory is known, so
+    // the warning lives here rather than in the entry point.
+    if host_off() {
+        warn!(
+            "Zygisk host is switched off in the WebUI: no module is served until it is turned back on"
+        );
+    }
     // Cross-boot circuit breaker: resolve a hot-plug restart guard left over
     // from a crashed session BEFORE any module library is served.
     resolve_stale_restart_guard();
@@ -355,9 +362,14 @@ fn staged_update_ready(name: &str) -> bool {
 /// says it does; before this it only hid the per-module switches in the WebUI
 /// and changed nothing here. Absent (the default) is normal operation.
 pub fn host_off() -> bool {
-    Path::new(TMP_PATH.get().unwrap())
-        .join("hotplug_off")
-        .exists()
+    // No unwrap: this is called from the daemon entry point before
+    // initialize_globals() has set TMP_PATH, and an unwrap there aborted the
+    // daemon on every boot. Before the work directory is known there is no flag
+    // file to look at, and the host is on.
+    match TMP_PATH.get() {
+        Some(dir) => Path::new(dir).join("hotplug_off").exists(),
+        None => false,
+    }
 }
 
 /// The WebUI's per-module switch: `WORKDIR/disabled/<name>` present means
