@@ -145,7 +145,9 @@ export const STATUS_SCRIPT = [
 	// The root manager's own on/off flag, in either directory. This is the same
 	// file the Magisk app flips and the same one the row's switch writes.
 	'    dis=0; { [ -f "$ad/disable" ] || [ -f "$ud/disable" ]; } && dis=1',
-	'    rem=0; { [ -f "$ad/remove" ] || [ -f "$ud/remove" ]; } && rem=1',
+	// Only the active copy's flag counts: a leftover marker in modules_update
+	// belongs to a staged payload, not to the module that is installed.
+	'    rem=0; [ -f "$ad/remove" ] && rem=1',
 	// Retired: the per-module switch used to keep its own flag here. It is now
 	// the root manager's flag above, so this field is always 0 and only stays
 	// in the protocol so an older WebUI can still parse the row.
@@ -282,15 +284,33 @@ export class Cli {
 	 */
 	async setModuleEnabled(id: string, enabled: boolean): Promise<void> {
 		if (!isValidModuleId(id)) throw new Error("invalid module id");
+		const active = `${MODULES_DIR}/${id}`;
+		const staged = `${STAGED_MODULES_DIR}/${id}`;
+		// Write, then read the file back and judge by that. The host bridge
+		// reports a non-zero exit for commands that worked (see `#setFlag`),
+		// and this one did: the switch changed the module while the WebUI
+		// announced a failure. The file is the truth, so the exit code is
+		// ignored here.
 		const script = [
-			`for d in ${shellQuote(`${MODULES_DIR}/${id}`)} ${shellQuote(
-				`${STAGED_MODULES_DIR}/${id}`,
-			)}; do`,
+			`for d in ${shellQuote(active)} ${shellQuote(staged)}; do`,
 			'  [ -d "$d" ] || continue',
 			enabled ? '  rm -f "$d/disable"' : '  : > "$d/disable"',
 			'done',
+			`{ [ -d ${shellQuote(active)} ] && [ -f ${shellQuote(`${active}/disable`)} ] && echo 1; } || echo 0`,
+			`{ [ -d ${shellQuote(staged)} ] && [ -f ${shellQuote(`${staged}/disable`)} ] && echo 1; } || echo 0`,
 		].join("\n");
-		await this.#runChecked(script, "update module switch");
+		const result = await this.#exec(script);
+		const lines = result.stdout.trim().split("\n");
+		const activeFlag = (lines[lines.length - 2] ?? "").trim() === "1";
+		const stagedFlag = (lines[lines.length - 1] ?? "").trim() === "1";
+		const wanted = !enabled;
+		const landed =
+			lines.length >= 2 &&
+			(activeFlag === wanted || stagedFlag === wanted);
+		if (!landed) {
+			const detail = detailOf(result);
+			throw new Error(detail || `update module switch failed (exit ${result.errno})`);
+		}
 	}
 
 	/**

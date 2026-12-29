@@ -45,6 +45,11 @@ export function ModulesView({
 	onNotify,
 }: ModulesViewProps) {
 	const [busyId, setBusyId] = useState<string | null>(null);
+	// The switch follows the tap, not the round trip: a status refresh is a
+	// shell round trip through the root bridge and can take seconds. The entry
+	// is dropped once the refresh that follows the write comes back, so the
+	// snapshot takes over again.
+	const [pending, setPending] = useState<Record<string, boolean>>({});
 	const modules = (snapshot.state?.modules ?? []).filter(
 		(module) => module.zygisk,
 	);
@@ -55,7 +60,7 @@ export function ModulesView({
 	const hostOn = snapshot.state?.keys.hotplug !== "0";
 
 	async function toggle(module: ModuleInfo, enabled: boolean): Promise<void> {
-		setBusyId(module.id);
+		setPending((current) => ({ ...current, [module.id]: enabled }));
 		try {
 			await cli.setModuleEnabled(module.id, enabled);
 			onNotify(
@@ -76,7 +81,11 @@ export function ModulesView({
 		} catch (error) {
 			onNotify(messageOf(error), "error");
 		} finally {
-			setBusyId(null);
+			setPending((current) => {
+				const next = { ...current };
+				delete next[module.id];
+				return next;
+			});
 		}
 	}
 
@@ -142,8 +151,7 @@ export function ModulesView({
 											"modules_switch",
 											"Load into new processes",
 										)}
-										checked={!module.disabled}
-										disabled={busyId === module.id}
+										checked={pending[module.id] ?? !module.disabled}
 										onChange={(next) => void toggle(module, next)}
 									/>
 								)}

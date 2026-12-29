@@ -4,6 +4,18 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **The switch reports what happened, and it moves on the tap.** The host
+    bridge reports a non-zero exit for commands that worked, so flipping a
+    module announced "update module switch failed" while the module really
+    changed. The toggle now writes the flag and reads it back, and only reports
+    a failure when the file did not change. The switch also follows the tap
+    immediately and reconciles in the background, instead of blocking for
+    seconds on a status round trip.
+
+*   **"Pending removal" comes from the active copy only.** A leftover `remove`
+    marker in `modules_update` belongs to a staged payload, not to the module
+    that is installed, and it was hiding a working module's switch.
+
 *   **The per-module switch is the root manager's own switch.** The row used to
     write a flag of its own (`WORKDIR/disabled/<id>`), which meant the WebUI and
     Magisk could disagree and the row disappeared entirely once Magisk had the
