@@ -9,8 +9,10 @@ import {
 } from "./cli_parse";
 import { WORKDIR } from "./module_info";
 
-const MODDIR = "/data/adb/modules/ezzzygisk";
-const STAGED_MODDIR = "/data/adb/modules_update/ezzzygisk";
+const MODULES_DIR = "/data/adb/modules";
+const STAGED_MODULES_DIR = "/data/adb/modules_update";
+const MODDIR = `${MODULES_DIR}/ezzzygisk`;
+const STAGED_MODDIR = `${STAGED_MODULES_DIR}/ezzzygisk`;
 
 /**
  * The module's own log file. post-fs-data.sh, service.sh and zygisk-init.sh
@@ -77,9 +79,9 @@ export const STATUS_SCRIPT = [
 	// stopped. Match all three names.
 	'echo "daemon=$(pidof zygiskd zygiskd64 zygiskd32 >/dev/null 2>&1 && echo 1 || echo 0)"',
 	'echo "workdir=$W"',
-	// Zygisk host master switch: off (WORKDIR/hotplug_off present) stands the
-	// whole host down, so the daemon serves no module at all. The same flag
-	// decides whether the Modules tab offers a switch per module.
+	// Zygisk host switch: on (the default) means a module is loaded only when
+	// the root manager has it enabled; off means every module is loaded whether
+	// or not the root manager has it enabled. Flag file: WORKDIR/hotplug_off.
 	'host=0; [ -f "$W/hotplug_off" ] || host=1',
 	'echo "hotplug=$host"',
 	// Which daemons this install carries. A module can only be served by a
@@ -140,23 +142,36 @@ export const STATUS_SCRIPT = [
 	'    ver=$(sed -n "s/^version=//p" "$p" | head -n1)',
 	'    au=$(sed -n "s/^author=//p" "$p" | head -n1)',
 	'    ds=$(sed -n "s/^description=//p" "$p" | head -n1)',
-	'    dis=0; { [ -f "$ad/disable" ] || [ -f "$ad/remove" ]; } && dis=1',
-	// The user's own switch: present means "stop serving this module to newly
-	// forked processes".
-	'    off=0; [ -f "$W/disabled/$id" ] && off=1',
+	// The root manager's own on/off flag, in either directory. This is the same
+	// file the Magisk app flips and the same one the row's switch writes.
+	'    dis=0; { [ -f "$ad/disable" ] || [ -f "$ud/disable" ]; } && dis=1',
+	'    rem=0; { [ -f "$ad/remove" ] || [ -f "$ud/remove" ]; } && rem=1',
+	// Retired: the per-module switch used to keep its own flag here. It is now
+	// the root manager's flag above, so this field is always 0 and only stays
+	// in the protocol so an older WebUI can still parse the row.
+	'    off=0',
 	// Which ABIs the module actually ships in the directory the daemon scans,
 	// and whether this install can serve it at all: the host must be on, the
 	// module must not be disabled by the root manager, no staged update may be
 	// waiting for the swap, and a daemon for one of its ABIs must exist. A row
 	// that cannot be served is marked, not given a switch that does nothing.
-	'    s64=0; [ -f "$ad/zygisk/arm64-v8a.so" ] && s64=1',
-	'    s32=0; [ -f "$ad/zygisk/armeabi-v7a.so" ] && s32=1',
+	// A library in either directory counts: the daemon prefers the active one
+	// and falls back to modules_update, which is where a fresh install waits for
+	// the root manager's swap.
+	'    s64=0; { [ -f "$ad/zygisk/arm64-v8a.so" ] || [ -f "$ud/zygisk/arm64-v8a.so" ]; } && s64=1',
+	'    s32=0; { [ -f "$ad/zygisk/armeabi-v7a.so" ] || [ -f "$ud/zygisk/armeabi-v7a.so" ]; } && s32=1',
+	// Served means the daemon will hand this library to a new process: the
+	// module is not being removed, a daemon exists for one of its ABIs, and
+	// either the host is off (everything is served) or the root manager has the
+	// module enabled.
 	'    served=0',
-	'    if [ "$pend" = 0 ] && [ "$dis" = 0 ] && [ "$host" = 1 ]; then',
-	'      { [ "$s64" = 1 ] && [ "$d64" = 1 ]; } && served=1',
-	'      { [ "$s32" = 1 ] && [ "$d32" = 1 ]; } && served=1',
+	'    if [ "$rem" = 0 ]; then',
+	'      if [ "$host" = 0 ] || [ "$dis" = 0 ]; then',
+	'        { [ "$s64" = 1 ] && [ "$d64" = 1 ]; } && served=1',
+	'        { [ "$s32" = 1 ] && [ "$d32" = 1 ]; } && served=1',
+	'      fi',
 	'    fi',
-	'    echo "M|$id|$nm|$ver|$au|$zy|$dis|$ds|$pend|$off|$s64|$s32|$served"',
+	'    echo "M|$id|$nm|$ver|$au|$zy|$dis|$ds|$pend|$off|$s64|$s32|$served|$rem"',
 	"  done",
 	'echo "@@fn"',
 	'  fids=""',
@@ -257,21 +272,25 @@ export class Cli {
 	}
 
 	/**
-	 * Enables or disables a module for processes started from now on.
+	 * Enables or disables a module, in the root manager and here at once.
 	 *
-	 * The daemon re-scans the module directory on every fork, so this takes
-	 * effect on the next app launch: no reboot, no daemon restart. It is a
-	 * serving decision only — the module's files, its boot-time mounts and its
-	 * own processes are untouched.
+	 * The switch is not a second opinion: it writes (or removes)
+	 * `/data/adb/modules/<id>/disable`, the same file the Magisk app flips, so
+	 * the WebUI and the manager always show the same state. The daemon re-scans
+	 * the module directory on every fork, so serving follows on the next app
+	 * launch with no reboot and no daemon restart.
 	 */
 	async setModuleEnabled(id: string, enabled: boolean): Promise<void> {
 		if (!isValidModuleId(id)) throw new Error("invalid module id");
-		await this.#setFlag(
-			`${WORKDIR}/disabled`,
-			id,
-			!enabled,
-			"update module switch",
-		);
+		const script = [
+			`for d in ${shellQuote(`${MODULES_DIR}/${id}`)} ${shellQuote(
+				`${STAGED_MODULES_DIR}/${id}`,
+			)}; do`,
+			'  [ -d "$d" ] || continue',
+			enabled ? '  rm -f "$d/disable"' : '  : > "$d/disable"',
+			'done',
+		].join("\n");
+		await this.#runChecked(script, "update module switch");
 	}
 
 	/**
@@ -305,12 +324,12 @@ export class Cli {
 	}
 
 	/**
-	 * Master switch for the hot-plug feature. When off, per-module opt-ins are
-	 * ignored and staged updates only apply at the root solution's boot-time
-	 * swap. Flag file: WORKDIR/hotplug_off, absent = enabled.
+	 * The Zygisk host switch. On (the default) means the root manager's
+	 * per-module state is honoured; off means every module is served whatever
+	 * the root manager says. Flag file: WORKDIR/hotplug_off, absent = on.
 	 */
 	async setHotplugMaster(enabled: boolean): Promise<void> {
-		await this.#setFlag(WORKDIR, "hotplug_off", !enabled, "update hot-plug setting");
+		await this.#setFlag(WORKDIR, "hotplug_off", !enabled, "update host setting");
 	}
 
 	async #runChecked(command: string, operation: string): Promise<ExecResult> {

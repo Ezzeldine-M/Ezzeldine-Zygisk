@@ -4,6 +4,31 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **The per-module switch is the root manager's own switch.** The row used to
+    write a flag of its own (`WORKDIR/disabled/<id>`), which meant the WebUI and
+    Magisk could disagree and the row disappeared entirely once Magisk had the
+    module disabled, with no way back from the WebUI. The switch now writes and
+    removes `/data/adb/modules/<id>/disable`, the same file the Magisk app
+    flips, so both always show the same state and a module the manager disabled
+    can be enabled again from the WebUI. The daemon re-scans on every fork, so
+    serving follows on the next app launch: no reboot, no daemon restart. The
+    module's own boot scripts and mounts still change at the next boot, which is
+    Magisk's rule, not ours. The old `disabled/` flags are ignored from now on.
+
+*   **The Zygisk host switch now means what it says: on, the switches decide;
+    off, every module gets Zygisk.** On (the default) a module is served only if
+    the root manager has it enabled. Off serves every module that ships a
+    library for the running ABI, whatever the root manager says, and the rows
+    say so. The per-module choices are kept in the root manager's own files, so
+    they survive turning the host off and on again.
+
+*   **A module installed a minute ago is served without a reboot.** The scan now
+    covers `modules_update` as well as `modules`, so a fresh install that the
+    root manager has not swapped in yet still gets its library handed to new
+    processes. Its own companion daemon is not started from the staged
+    directory, because LSPosed's lspd crashes there (uninitialised stack, the
+    file context differs); it gets one after the swap.
+
 *   **The boot-loop fail-safe is gone.** The module used to count consecutive
     boots that never reported `sys.boot_completed` and, at three, latch
     `injection_disabled`: from then on the monitor exited before doing any work,

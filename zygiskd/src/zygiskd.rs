@@ -78,7 +78,7 @@ pub fn main(tmp_path: Option<&str>) -> Result<()> {
     // the warning lives here rather than in the entry point.
     if host_off() {
         warn!(
-            "Zygisk host is switched off in the WebUI: no module is served until it is turned back on"
+            "Zygisk host is off in the WebUI: every module is served, whether or not the root manager has it enabled"
         );
     }
     // Cross-boot circuit breaker: resolve a hot-plug restart guard left over
@@ -355,12 +355,13 @@ fn staged_update_ready(name: &str) -> bool {
             || dir.join("zygisk/x86.so").exists())
 }
 
-/// The Zygisk host master switch (the WebUI's "Zygisk host" setting).
+/// The Zygisk host switch (the WebUI's "Zygisk host" setting).
 ///
-/// Present means the host is switched off: no module is served to any process,
-/// and the explicit hot-plug actions refuse to run. That is what the switch
-/// says it does; before this it only hid the per-module switches in the WebUI
-/// and changed nothing here. Absent (the default) is normal operation.
+/// Absent, the default and the normal case, means a module is served only when
+/// the root manager has it enabled, which is what the per-module switches in
+/// the WebUI flip. Present means the opposite: every module that ships a
+/// library for the running ABI is served, whatever the root manager says, so a
+/// single switch can hand Zygisk to everything at once.
 pub fn host_off() -> bool {
     // No unwrap: this is called from the daemon entry point before
     // initialize_globals() has set TMP_PATH, and an unwrap there aborted the
@@ -370,20 +371,6 @@ pub fn host_off() -> bool {
         Some(dir) => Path::new(dir).join("hotplug_off").exists(),
         None => false,
     }
-}
-
-/// The WebUI's per-module switch: `WORKDIR/disabled/<name>` present means
-/// "stop serving this module to newly forked processes".
-///
-/// This is a serving decision, not a mount decision. The module's files stay
-/// where they are, its boot-time mounts stay in the mount table and its own
-/// processes keep running; only its library stops being handed to processes
-/// started from now on.
-fn user_disabled(name: &str) -> bool {
-    Path::new(TMP_PATH.get().unwrap())
-        .join("disabled")
-        .join(name)
-        .exists()
 }
 
 fn valid_module_id(name: &str) -> bool {
@@ -528,45 +515,63 @@ fn swap_staged_module(name: &str, module_dir: &Path) -> Result<PathBuf> {
 /// Names and directories of every Zygisk module the daemon should serve to a
 /// newly forked process, sorted by name.
 ///
-/// A module is served when all of these hold: it lives in the active modules
-/// directory, it ships a Zygisk library for the running ABI, the root solution
-/// has not disabled it (`disable` / `remove`), and the user has not switched it
-/// off in the WebUI (`WORKDIR/disabled/<name>`).
+/// The root manager owns a module's on/off state: `disable` in the module's
+/// directory is the flag the Magisk app flips, and the WebUI's per-module
+/// switch writes exactly that file, so the two are one state and not two. The
+/// Zygisk host switch decides whether that flag is honoured at all:
+///
+/// - host on (the default): a module is served when the root manager has it
+///   enabled and it ships a library for the running ABI.
+/// - host off: every module is served whatever the root manager says, which is
+///   the "give every module Zygisk" mode. `remove` still wins, because a module
+///   being uninstalled may already be missing its files.
+///
+/// A module installed a minute ago is served too: its library is taken from
+/// `modules_update/<name>` when the active directory has no copy for this ABI,
+/// which is where KernelSU and APatch stage a fresh install until the swap.
 ///
 /// This is scanned fresh on every `ReadModules` request instead of once at
-/// startup, which is what makes the per-module switch take effect on the very
-/// next process fork: no daemon restart and no reboot.
+/// startup, which is what makes the switches take effect on the very next
+/// process fork: no daemon restart and no reboot.
 fn eligible_modules(arch: &str) -> Vec<(String, PathBuf)> {
     let mut found: Vec<(String, PathBuf)> = Vec::new();
+    let host_off = host_off();
 
-    // The master switch stands the whole host down, so every module row in the
-    // WebUI reports "not served by this runtime" instead of pretending to work.
-    if host_off() {
-        debug!("Zygisk host is switched off; serving no modules");
-        return found;
+    // Union of both directories by name: a fresh install may exist only in
+    // modules_update, and a swapped one only in modules.
+    let mut names: Vec<String> = Vec::new();
+    for base in [constants::PATH_MODULES_DIR, constants::PATH_MODULES_UPDATE_DIR] {
+        let Ok(dir) = fs::read_dir(base) else { continue };
+        for entry in dir.flatten() {
+            let name = entry.file_name().into_string().unwrap_or_default();
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
     }
 
-    let Ok(dir) = fs::read_dir(constants::PATH_MODULES_DIR) else {
-        warn!(
-            "Failed to read modules directory: {}",
-            constants::PATH_MODULES_DIR
-        );
-        return found;
-    };
-
-    for entry in dir.flatten() {
-        let name = entry.file_name().into_string().unwrap_or_default();
-        let module_dir = entry.path();
-        if !module_dir.join(format!("zygisk/{arch}.so")).exists() {
+    for name in names {
+        let active = Path::new(constants::PATH_MODULES_DIR).join(&name);
+        let staged = Path::new(constants::PATH_MODULES_UPDATE_DIR).join(&name);
+        if active.join("remove").exists() || staged.join("remove").exists() {
             continue;
         }
-        if module_dir.join("disable").exists() || module_dir.join("remove").exists() {
+        if !host_off && (active.join("disable").exists() || staged.join("disable").exists()) {
+            debug!("Module `{}` is disabled in the root manager, not served", name);
             continue;
         }
-        if user_disabled(&name) {
-            debug!("Module `{}` is switched off in the WebUI, not served", name);
+        let so = |dir: &Path| dir.join(format!("zygisk/{arch}.so"));
+        let module_dir = if so(active.as_path()).exists() {
+            active
+        } else if so(staged.as_path()).exists() {
+            debug!(
+                "Module `{}` is not swapped in yet; serving its library from modules_update",
+                name
+            );
+            staged
+        } else {
             continue;
-        }
+        };
         found.push((name, module_dir));
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -816,9 +821,6 @@ pub fn apply_staged_update(tmp_path: Option<&str>, name: &str) -> Result<()> {
     initialize_globals(tmp_path)?;
     if !valid_module_id(name) {
         bail!("invalid module id: {name}");
-    }
-    if host_off() {
-        bail!("the Zygisk host is switched off; turn it back on before applying a staged update");
     }
     if !staged_update_ready(name) {
         bail!("module {name} has no staged update");
@@ -1449,19 +1451,32 @@ fn handle_request_companion_socket(stream: &mut UnixStream, context: &AppContext
     // above and never need it. `module_dir` may be a staged-update directory
     // rather than the active one — see `eligible_modules`.
     if companion.is_none() {
-        let so_path = module_dir.join(format!("zygisk/{arch}.so"));
-        match create_library_fd(&so_path).and_then(|fd| spawn_companion(name, fd.as_raw_fd())) {
-            Ok(Some(sock)) => {
-                trace!("Spawned new companion for `{}`.", name);
-                *companion = Some(sock);
-            }
-            Ok(None) => {
-                warn!("Module `{}` does not have a companion entry point.", name);
-            }
-            Err(e) => {
-                warn!("Failed to spawn companion for `{}`: {}", name, e);
-            }
-        };
+        if module_dir.starts_with(constants::PATH_MODULES_UPDATE_DIR) {
+            // Serving the library from modules_update is fine, because it is
+            // read into a memfd and mapped from there. Starting the module's
+            // own daemon from that directory is not: LSPosed's lspd dies on an
+            // uninitialized stack there because the file context differs. It
+            // gets a companion after the root manager swaps it in.
+            warn!(
+                "Module `{}` is not swapped in yet; not starting its companion from modules_update",
+                name
+            );
+        } else {
+            let so_path = module_dir.join(format!("zygisk/{arch}.so"));
+            match create_library_fd(&so_path).and_then(|fd| spawn_companion(name, fd.as_raw_fd()))
+            {
+                Ok(Some(sock)) => {
+                    trace!("Spawned new companion for `{}`.", name);
+                    *companion = Some(sock);
+                }
+                Ok(None) => {
+                    warn!("Module `{}` does not have a companion entry point.", name);
+                }
+                Err(e) => {
+                    warn!("Failed to spawn companion for `{}`: {}", name, e);
+                }
+            };
+        }
     }
 
     // Send the companion FD to the client if available.

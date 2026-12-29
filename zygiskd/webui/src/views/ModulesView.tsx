@@ -20,12 +20,6 @@ export interface ModulesViewProps {
 	onNotify: (message: string, tone: SnackbarTone) => void;
 }
 
-/** Whether the module is in effect: neither the root manager nor the user
- * switched it off. */
-function isActive(module: ModuleInfo): boolean {
-	return !module.disabled && !module.userDisabled;
-}
-
 function summaryOf(module: ModuleInfo): string {
 	const parts = [
 		module.desc,
@@ -35,7 +29,7 @@ function summaryOf(module: ModuleInfo): string {
 	if (module.disabled) {
 		parts.push(tr("modules_root_disabled", "disabled by the root manager"));
 	}
-	if (!module.served && !module.disabled) {
+	if (!module.served && !module.disabled && !module.removing) {
 		parts.push(
 			module.pendingUpdate
 				? tr("modules_pending_update", "Update staged")
@@ -54,9 +48,11 @@ export function ModulesView({
 	const modules = (snapshot.state?.modules ?? []).filter(
 		(module) => module.zygisk,
 	);
-	// The master switch decides whether this tab only reports, or also lets a
-	// module be switched off. It never changes a module by itself.
-	const switchesOn = snapshot.state?.keys.hotplug !== "0";
+	// The host switch does not remove the per-module switches any more: a row's
+	// switch is the root manager's own on/off flag, and it is the only place the
+	// user can flip that from the WebUI. What the host switch decides is whether
+	// that flag is honoured when modules are served.
+	const hostOn = snapshot.state?.keys.hotplug !== "0";
 
 	async function toggle(module: ModuleInfo, enabled: boolean): Promise<void> {
 		setBusyId(module.id);
@@ -124,7 +120,20 @@ export function ModulesView({
 						{modules.map((module, index) => (
 							<div key={module.id}>
 								{index > 0 ? <SettingRowSeparator /> : null}
-								{switchesOn && !module.disabled && module.served ? (
+								{module.removing ? (
+									<SettingRow
+										title={module.name || module.id}
+										summary={summaryOf(module)}
+										trailing={
+											<Badge variant="outline">
+												{tr("modules_pending_remove", "pending removal")}
+											</Badge>
+										}
+									/>
+								) : (
+									// Always offered, including for a module the root
+									// manager has disabled: this switch is that state, so
+									// it is also the way back in without opening Magisk.
 									<SettingRowSwitch
 										controlId={`module-${module.id}`}
 										title={module.name || module.id}
@@ -133,21 +142,9 @@ export function ModulesView({
 											"modules_switch",
 											"Load into new processes",
 										)}
-										checked={!module.userDisabled}
+										checked={!module.disabled}
 										disabled={busyId === module.id}
 										onChange={(next) => void toggle(module, next)}
-									/>
-								) : (
-									<SettingRow
-										title={module.name || module.id}
-										summary={summaryOf(module)}
-										trailing={
-											<Badge variant={isActive(module) ? "solid" : "outline"}>
-												{isActive(module)
-													? tr("common_enabled", "Enabled")
-													: tr("common_disabled", "Disabled")}
-											</Badge>
-										}
 									/>
 								)}
 								{module.pendingUpdate ? (
@@ -173,12 +170,17 @@ export function ModulesView({
 						))}
 					</SettingRowList>
 				)}
-				{switchesOn && modules.length > 0 ? (
+				{modules.length > 0 ? (
 					<p className="px-4 pt-2 text-onx-caption text-onx-muted">
-						{tr(
-							"modules_switch_note",
-							"A switch takes effect on the next app launch. It does not touch the module's files, its boot-time mounts or its own running service.",
-						)}
+						{hostOn
+							? tr(
+									"modules_switch_note",
+									"A switch is the module's on/off state in the root manager, so Magisk shows the same thing. Serving follows on the next app launch, with no reboot; the module's own boot scripts and mounts change at the next boot.",
+								)
+							: tr(
+									"modules_switch_note_host_off",
+									"The Zygisk host is off: every Zygisk module is loaded into new processes whether or not it is enabled. A switch here only changes the root manager's state.",
+								)}
 					</p>
 				) : null}
 			</div>

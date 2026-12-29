@@ -29,8 +29,8 @@ const STATUS_OUTPUT = [
 	"\tModules (2):",
 	"\t\tplayintegrityfix",
 	"@@modules",
-	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix attestation|0|0|1|0|1",
-	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox|1|1|1|1|0",
+	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix attestation|0|0|1|0|1|0",
+	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox|1|1|1|1|0|0",
 	// A row from a runtime that predates the served columns: no trailing fields.
 	"M|old_module|Old Module|1.0|someone|1|0|older runtime|0|0",
 	"@@fn",
@@ -62,6 +62,7 @@ describe("parseStatus", () => {
 			so64: true,
 			so32: false,
 			served: true,
+			removing: false,
 		});
 		// The staged-update and user-switch columns are independent flags.
 		assert.equal(second.pendingUpdate, true);

@@ -15,7 +15,7 @@ export interface StatusKeys {
 	[key: string]: string | undefined;
 }
 
-/** A Zygisk module row (`M|id|name|version|author|zygisk|disabled|desc|pending|off|so64|so32|served`). */
+/** A Zygisk module row (`M|id|name|version|author|zygisk|disabled|desc|pending|off|so64|so32|served|removing`). */
 export interface ModuleInfo {
 	id: string;
 	name: string;
@@ -46,6 +46,8 @@ export interface ModuleInfo {
 	 * report, not a switch.
 	 */
 	served: boolean;
+	/** The module is queued for removal by the root manager. */
+	removing: boolean;
 }
 
 /** An FN node row (`F|id|name|version|trigger|scope|status`). */
@@ -166,6 +168,7 @@ export function parseStatus(output: string): SystemState {
 				// A row from an older runtime never reported it; keep the switch
 				// rather than hiding every row on an upgrade.
 				served: parts.length < 13 ? true : parts[12] === "1",
+				removing: parts.length < 14 ? false : parts[13] === "1",
 			});
 		} else if (section === "fn" && line.startsWith("F|")) {
 			const parts = line.split("|");
