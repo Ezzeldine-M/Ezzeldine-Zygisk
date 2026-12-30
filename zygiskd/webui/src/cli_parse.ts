@@ -6,7 +6,6 @@ export interface StatusKeys {
 	version?: string;
 	root?: string;
 	z64?: string;
-	z32?: string;
 	daemon?: string;
 	hotplug?: string;
 	/** "1" when the root manager's built-in Zygisk is on, which stands this module down. */
@@ -32,7 +31,7 @@ export function unescapeField(value: string): string {
 		.replace(/%25/g, "%");
 }
 
-/** A Zygisk module row (`M|id|name|version|author|zygisk|disabled|desc|pending|off|so64|so32|served|removing`). */
+/** A Zygisk module row (`M|id|name|version|author|zygisk|disabled|desc|pending|off|so64|served|removing`). */
 export interface ModuleInfo {
 	id: string;
 	name: string;
@@ -55,7 +54,6 @@ export interface ModuleInfo {
 	/** The module ships a 64-bit Zygisk library. */
 	so64: boolean;
 	/** The module ships a 32-bit Zygisk library. */
-	so32: boolean;
 	/**
 	 * This install can actually serve the module: the host is on, the root
 	 * manager has not disabled it, no staged update is waiting for the swap,
@@ -181,16 +179,12 @@ export function parseStatus(output: string): SystemState {
 				pendingUpdate: parts[8] === "1",
 				userDisabled: parts[9] === "1",
 				so64: parts[10] === "1",
-				so32: parts[11] === "1",
 				// A row is exactly fourteen pipe-delimited parts (thirteen before the
 				// `removing` column existed). Anything else means a field carried the
 				// separator anyway, so the columns cannot be trusted: keep the switch
 				// rather than claim the module is being removed.
-				served:
-					parts.length === 13 || parts.length === 14
-						? parts[12] === "1"
-						: true,
-				removing: parts.length === 14 && parts[13] === "1",
+				served: parts.length === 13 ? parts[11] === "1" : true,
+				removing: parts.length === 13 && parts[12] === "1",
 			});
 		} else if (section === "fn" && line.startsWith("F|")) {
 			const parts = line.split("|");

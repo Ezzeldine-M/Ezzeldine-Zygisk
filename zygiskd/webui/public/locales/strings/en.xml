@@ -28,7 +28,6 @@
 	<string name="status_version">Version</string>
 	<string name="status_zygote_section">Zygote</string>
 	<string name="status_zygote64">Zygote 64-bit</string>
-	<string name="status_zygote32">Zygote 32-bit</string>
 	<string name="status_install_section">Installation</string>
 	<string name="status_installed">Module files</string>
 	<string name="status_installed_yes">Installed</string>

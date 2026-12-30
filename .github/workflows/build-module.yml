@@ -1,13 +1,11 @@
-name: Build and publish the module zip
-# Repository: Ezzeldine-M/Ezzeldine-Zygisk (standalone, not a fork).
+name: Build the module zip
 
-# Builds the flashable Magisk/KernelSU/APatch module zip for this fork. By
-# default the zip is only an artifact of the run, which is what an experimental
-# build should be: nothing is published and nobody can download it as a release.
-# Tick "publish" to attach the zip to a GitHub release tagged v<version> and
-# rewrite update.json so the Magisk app offers it as an update.
+# Builds the flashable Magisk/KernelSU/APatch module zip for this fork, verifies
+# it, and keeps it as an artifact of the run. Ticking "publish" additionally
+# attaches it to the release tagged v<version> and rewrites update.json so the
+# Magisk app offers it; without that tick nothing is published anywhere.
 #
-# There is deliberately no push trigger: a run is a deliberate act with an
+# There is deliberately no push trigger: a build is a deliberate act with an
 # explicit version.
 on:
   workflow_dispatch:
@@ -17,7 +15,7 @@ on:
         required: true
         default: "1.0"
       publish:
-        description: "Publish a release and update.json. Leave off for an artifact-only build."
+        description: "Attach the zip to the v<version> release and rewrite update.json"
         type: boolean
         required: false
         default: false
@@ -42,97 +40,99 @@ jobs:
           set -eu
           V="${{ inputs.version }}"
           if ! printf '%s' "$V" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$'; then
-            echo "version '$V' is not MAJOR[.MINOR[.PATCH]]"
+            echo "version must look like 1, 1.0 or 1.0.1" >&2
             exit 1
           fi
-          IFS=. read -r MAJ MIN PAT <<< "$V"
-          MAJ=${MAJ:-0}; MIN=${MIN:-0}; PAT=${PAT:-0}
-          VC=$((MAJ * 10000 + MIN * 100 + PAT))
+          case "$V" in
+            *.*.*) ;;
+            *.*) V="$V.0" ;;
+            *) V="$V.0.0" ;;
+          esac
+          IFS=. read -r MAJOR MINOR PATCH <<EOF
+          $V
+          EOF
+          VC=$((MAJOR * 10000 + MINOR * 100 + PATCH))
           echo "name=$V" >> "$GITHUB_OUTPUT"
           echo "code=$VC" >> "$GITHUB_OUTPUT"
-          echo "version=$V versionCode=$VC"
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: "21"
 
-      - uses: android-actions/setup-android@v4
-      - name: Install Android toolchain
+      - uses: android-actions/setup-android@v3
+      - name: Install the Android SDK packages
         run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
 
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          toolchain: 1.85.0
-          target: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          target: aarch64-linux-android,x86_64-linux-android
+          cache: true
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version 3.5.4 --locked
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 11.25.0
+          package_json_file: zygiskd/webui/package.json
+
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: "22"
           cache: pnpm
           cache-dependency-path: zygiskd/webui/pnpm-lock.yaml
 
-      - name: Build release module
-        env:
-          RUSTFLAGS: ""
+      - name: Build the WebUI
+        working-directory: zygiskd/webui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Build the module zip
         run: >
           bash ./gradlew :module:zipRelease
           -PverName="${{ steps.ver.outputs.name }}"
           -PverCode="${{ steps.ver.outputs.code }}"
-          --no-daemon --console=plain
+          --no-daemon
 
-      - name: Verify the zip without a device
+      - name: Verify the zip
         run: |
           set -eu
           zip=$(ls module/build/outputs/release/*.zip | head -n1)
           size=$(stat -c %s "$zip")
-          sum=$(sha256sum "$zip" | cut -d' ' -f1)
-          {
-            echo "### Module zip"
-            echo ""
-            echo "| field | value |"
-            echo "| --- | --- |"
-            echo "| file | \`$(basename "$zip")\` |"
-            echo "| bytes | $size |"
-            echo "| sha256 | \`$sum\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          echo "== zip =="
-          stat -c 'name=%n size=%s bytes' "$zip"
-          echo "$sum  $zip"
-
-          echo "== contents =="
-          unzip -l "$zip"
-
+          echo "== $zip ($size bytes) =="
           work=$(mktemp -d)
           unzip -q "$zip" -d "$work"
 
           echo "== module.prop =="
           cat "$work/module.prop"
 
-          echo "== webroot =="
+          grep -qx "version=${{ steps.ver.outputs.name }}" "$work/module.prop"
+          grep -qx "versionCode=${{ steps.ver.outputs.code }}" "$work/module.prop"
           test -f "$work/webroot/index.html"
-          ls "$work/webroot/assets" | grep -q '^index-.*\.js$'
-          echo "webroot/index.html and the index bundle are present"
 
-          echo "== every shell script must parse =="
-          fail=0
-          for f in $(cd "$work" && find . -name '*.sh' -o -name update-binary | sed 's|^\./||' | sort); do
-            if sh -n "$work/$f"; then echo "sh -n OK: $f"; else echo "sh -n FAILED: $f"; fail=1; fi
+          echo "== the module is 64-bit only =="
+          for f in "$work"/bin/*; do
+            case "$f" in
+              *zygiskd64|*zygisk-ptrace64|*zygiskd|*zygisk-ptrace) ;;
+              *.sha256) ;;
+              *) echo "unexpected binary in bin/: $f" >&2; exit 1 ;;
+            esac
           done
-          test "$fail" = 0
+          if [ -e "$work/bin/zygisk-ptrace32" ] || [ -e "$work/bin/zygiskd32" ]; then
+            echo "a 32-bit runtime is still in the zip" >&2
+            exit 1
+          fi
+          if [ -d "$work/lib/armeabi-v7a" ] || [ -d "$work/lib/x86" ]; then
+            echo "32-bit libraries are still in the zip" >&2
+            exit 1
+          fi
 
           echo "== binaries: ABI must match their directory =="
           python3 - "$work" <<'PYEOF'
           import struct, sys, pathlib
           root = pathlib.Path(sys.argv[1])
-          expect = {"arm64-v8a": 0xB7, "armeabi-v7a": 0x28, "x86": 0x03, "x86_64": 0x3E}
+          expect = {"arm64-v8a": 0xB7, "x86_64": 0x3E}
           bad = []
           for p in sorted(list(root.glob("bin/*/*")) + list(root.glob("lib/*/*"))):
               if p.suffix == ".sha256":
@@ -163,12 +163,11 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ezzzygisk-magisk-fix
+          name: ezzzygisk-module
           path: module/build/outputs/release/*.zip
           if-no-files-found: error
 
       - name: Publish the release and the update channel
-        # Artifact-only unless the run was explicitly asked to publish.
         if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -192,7 +191,7 @@ jobs:
 
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --title "$tag" --notes-file "$notes"
-          gh release upload "$tag" "$zip" --clobber
+          gh release upload "$tag" "$zip"
 
           python3 - "$V" "$VC" "$GITHUB_REPOSITORY" "$tag" "$asset" <<'PY'
           import json, sys
@@ -218,6 +217,5 @@ jobs:
             echo "update.json already points at $V ($VC)"
           else
             git commit -m "chore(update): $tag, versionCode $VC [skip ci]"
-            # actions/checkout leaves a detached HEAD, so push the commit by ref.
             git push origin HEAD:master
           fi

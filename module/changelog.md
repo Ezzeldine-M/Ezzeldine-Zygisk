@@ -4,6 +4,13 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **The 32-bit runtime is gone.** No 32-bit daemon, no 32-bit tracer, no
+    armeabi-v7a or x86 library in the zip: the module is arm64 and x86_64 only,
+    and the installer stops with a clear message on anything else. The status
+    page no longer has a Zygote 32-bit row, and the module rows no longer carry
+    a 32-bit column. A phone with 32-bit apps still runs its 32-bit zygote, and
+    this module now leaves that zygote completely alone.
+
 *   **The boot-state properties are normalized, late and gently.** In the
     late-start service stage only - never before the boot has finished - the
     module reads each property, then sets it with resetprop: verified boot

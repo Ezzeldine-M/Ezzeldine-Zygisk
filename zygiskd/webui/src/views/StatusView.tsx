@@ -78,7 +78,6 @@ export function StatusView({ snapshot }: StatusViewProps) {
 		rowValue(state?.monitor, "daemon64") ??
 		rowValue(state?.monitor, "daemon32");
 	const zygote64 = rowValue(state?.monitor, "zygote64");
-	const zygote32 = rowValue(state?.monitor, "zygote32");
 	const detail = (state?.monitor ?? []).filter((row) => row.label === null);
 	const overall = overallLabel(deriveOverallState(snapshot.status, state));
 
@@ -183,11 +182,6 @@ export function StatusView({ snapshot }: StatusViewProps) {
 						label={tr("status_zygote64", "Zygote 64-bit")}
 						value={zygote64 ?? absent}
 						tone={toneOf(zygote64)}
-					/>
-					<StatusField
-						label={tr("status_zygote32", "Zygote 32-bit")}
-						value={zygote32 ?? absent}
-						tone={toneOf(zygote32)}
 					/>
 				</Card>
 			</div>

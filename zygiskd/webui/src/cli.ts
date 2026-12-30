@@ -24,17 +24,14 @@ const LOG_FILE = `${WORKDIR}/ezzzygisk.log`;
 /**
  * Tags the runtime actually logs under. The monitor uses zygisk-core64/32
  * (loader/src/include/logging.hpp), the daemon takes its tag from argv[0] and
- * therefore logs as zygiskd64/zygiskd32 or zygisk-ptrace64/32, and the module
+ * therefore logs as zygiskd64 or zygisk-ptrace64, and the module
  * scripts log as zygisk-sh. The old filter asked for "zygiskd:* zygisk-sh:*",
  * which never matched the daemon or the monitor at all.
  */
 const LOG_TAGS = [
 	"zygisk-core64",
-	"zygisk-core32",
 	"zygiskd64",
-	"zygiskd32",
 	"zygisk-ptrace64",
-	"zygisk-ptrace32",
 	"EzzZygisk",
 	"zygisk-sh",
 ];
@@ -73,11 +70,10 @@ export const STATUS_SCRIPT = [
 	'echo "runtime=$([ -s "$W/module.prop" ] && echo 1 || echo 0)"',
 	'echo "version=$v"; echo "root=$r"',
 	'pidof zygote64 >/dev/null 2>&1 && echo "z64=1" || echo "z64=0"',
-	'(pidof zygote >/dev/null 2>&1 || pidof zygote_secondary >/dev/null 2>&1) && echo "z32=1" || echo "z32=0"',
-	// The daemon is exec'd as `zygiskd64`/`zygiskd32` (ABI suffix), so a plain
-	// `pidof zygiskd` never matches and the dashboard would always show it as
-	// stopped. Match all three names.
-	'echo "daemon=$(pidof zygiskd zygiskd64 zygiskd32 >/dev/null 2>&1 && echo 1 || echo 0)"',
+	// The daemon is exec'd as `zygiskd64` (the ABI is part of the name), so a
+	// plain `pidof zygiskd` never matches and the dashboard would always show it
+	// as stopped. Match both names.
+	'echo "daemon=$(pidof zygiskd zygiskd64 >/dev/null 2>&1 && echo 1 || echo 0)"',
 	'echo "workdir=$W"',
 	// Zygisk host switch: on (the default) means a module is loaded only when
 	// the root manager has it enabled; off means every module is loaded whether
@@ -88,8 +84,7 @@ export const STATUS_SCRIPT = [
 	// daemon whose ABI it ships a library for, and the rows below say so
 	// instead of offering a switch that cannot work.
 	'd64=0; [ -x "$MOD/bin/zygiskd64" ] && d64=1',
-	'd32=0; [ -x "$MOD/bin/zygiskd32" ] && d32=1',
-	'echo "d64=$d64"; echo "d32=$d32"',
+	'echo "d64=$d64"',
 	// Built-in Zygisk state, read from the root manager's own settings, the same
 	// thing the manager app reads. The module stands down when it is on, and the
 	// banner explains why nothing of it is running. KernelSU and APatch have no
@@ -180,7 +175,6 @@ export const STATUS_SCRIPT = [
 	// and falls back to modules_update, which is where a fresh install waits for
 	// the root manager's swap.
 	'    s64=0; { [ -f "$ad/zygisk/arm64-v8a.so" ] || [ -f "$ud/zygisk/arm64-v8a.so" ]; } && s64=1',
-	'    s32=0; { [ -f "$ad/zygisk/armeabi-v7a.so" ] || [ -f "$ud/zygisk/armeabi-v7a.so" ]; } && s32=1',
 	// Served means the daemon will hand this library to a new process: the
 	// module is not being removed, a daemon exists for one of its ABIs, and
 	// either the host is off (everything is served) or the root manager has the
@@ -189,10 +183,9 @@ export const STATUS_SCRIPT = [
 	'    if [ "$rem" = 0 ]; then',
 	'      if [ "$host" = 0 ] || [ "$dis" = 0 ]; then',
 	'        { [ "$s64" = 1 ] && [ "$d64" = 1 ]; } && served=1',
-	'        { [ "$s32" = 1 ] && [ "$d32" = 1 ]; } && served=1',
 	'      fi',
 	'    fi',
-	'    echo "M|$(printf %s "$id" | esc)|$nm|$ver|$au|$zy|$dis|$ds|$pend|$off|$s64|$s32|$served|$rem"',
+	'    echo "M|$(printf %s "$id" | esc)|$nm|$ver|$au|$zy|$dis|$ds|$pend|$off|$s64|$served|$rem"',
 	"  done",
 	'echo "@@fn"',
 	'  fids=""',
@@ -267,7 +260,7 @@ export class Cli {
 			`read=${readLimit}`,
 			"for f in /data/adb/ksu/log/logcat.log /data/adb/ksu/log/logcat.old.log; do",
 			'  [ -r "$f" ] || continue',
-			'  tail -n "$read" "$f" 2>/dev/null | grep -E "zygisk-core64|zygisk-core32|zygiskd64|zygiskd32|zygisk-ptrace|EzzZygisk|zygisk-sh" | tail -n "$n"',
+			'  tail -n "$read" "$f" 2>/dev/null | grep -E "zygisk-core64|zygiskd64|zygisk-ptrace|EzzZygisk|zygisk-sh" | tail -n "$n"',
 			"  exit 0",
 			"done",
 			":",
@@ -347,9 +340,7 @@ export class Cli {
 			"for b in " +
 				[
 					`${MODDIR}/bin/zygiskd64`,
-					`${MODDIR}/bin/zygiskd32`,
 					`${STAGED_MODDIR}/bin/zygiskd64`,
-					`${STAGED_MODDIR}/bin/zygiskd32`,
 				]
 					.map(shellQuote)
 					.join(" ") +

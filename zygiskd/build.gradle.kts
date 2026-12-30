@@ -23,10 +23,11 @@ val ndkDirProvider = androidComponents.sdkComponents.ndkDirectory
 
 // Android ABI -> Rust target triple. cargo-ndk accepts the ABI names directly for `-t`;
 // the triple is only needed to locate the compiled binary inside the target directory.
+// 64-bit only. A 64-bit phone still runs a 32-bit zygote when it has 32-bit
+// apps, and handing that zygote to a 32-bit tracer crashed a device this module
+// runs on, so no 32-bit runtime is built any more.
 val abiToTriple = linkedMapOf(
     "arm64-v8a" to "aarch64-linux-android",
-    "armeabi-v7a" to "armv7-linux-androideabi",
-    "x86" to "i686-linux-android",
     "x86_64" to "x86_64-linux-android",
 )
 

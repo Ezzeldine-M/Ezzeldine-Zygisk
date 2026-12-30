@@ -29,8 +29,8 @@ const STATUS_OUTPUT = [
 	"\tModules (2):",
 	"\t\tplayintegrityfix",
 	"@@modules",
-	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix attestation|0|0|1|0|1|0",
-	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox|1|1|1|1|0|0",
+	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix attestation|0|0|1|1|0",
+	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox|1|1|1|0|0",
 	// A row from a runtime that predates the served columns: no trailing fields.
 	"M|old_module|Old Module|1.0|someone|1|0|older runtime|0|0",
 	"@@fn",
@@ -60,7 +60,6 @@ describe("parseStatus", () => {
 			pendingUpdate: false,
 			userDisabled: false,
 			so64: true,
-			so32: false,
 			served: true,
 			removing: false,
 		});
@@ -98,8 +97,8 @@ describe("parseStatus", () => {
 		const parsed = parseStatus(
 			[
 				"@@modules",
-				"M|integrity-box|.Integrity Box 📦|v54|MEOWna 💅|1|0|•• Pixel 11 %7C v54|0|0|1|0|1|0",
-				"M|pct|100%25 %7C real|1.0|x|1|0|50%25 off|0|0|1|0|1|0",
+				"M|integrity-box|.Integrity Box 📦|v54|MEOWna 💅|1|0|•• Pixel 11 %7C v54|0|0|1|1|0",
+				"M|pct|100%25 %7C real|1.0|x|1|0|50%25 off|0|0|1|1|0",
 			].join("\n"),
 		);
 		assert.equal(parsed.modules[0].desc, "•• Pixel 11 | v54");
@@ -117,7 +116,7 @@ describe("parseStatus", () => {
 		const parsed = parseStatus(
 			[
 				"@@modules",
-				"M|m|a %7C b %7C c %7C d|1.0|x|1|0|100%25 %257C 50%25 %257C end|0|0|1|0|1|0",
+				"M|m|a %7C b %7C c %7C d|1.0|x|1|0|100%25 %257C 50%25 %257C end|0|0|1|1|0",
 			].join("\n"),
 		);
 		assert.equal(parsed.modules[0].name, "a | b | c | d");
@@ -131,7 +130,7 @@ describe("parseStatus", () => {
 		const parsed = parseStatus(
 			[
 				"@@modules",
-				"M|m|a%0Db|1.0|x|1|0|c%2028d%2029e%257Cf|0|0|1|0|1|0",
+				"M|m|a%0Db|1.0|x|1|0|c%2028d%2029e%257Cf|0|0|1|1|0",
 			].join("\n"),
 		);
 		assert.equal(parsed.modules[0].name, "a\rb");

@@ -136,36 +136,24 @@ mkdir "$MODPATH/bin"
 mkdir "$MODPATH/lib"
 mkdir "$MODPATH/lib64"
 
-if [ "$ARCH" = "x86" ]; then
-  ui_print "- Extracting x86 libraries"
-  extract "$ZIPFILE" 'bin/x86/zygiskd' "$MODPATH/bin" true
-  mv "$MODPATH/bin/zygiskd" "$MODPATH/bin/zygiskd32"
-  extract "$ZIPFILE" 'lib/x86/libzygisk.so' "$MODPATH/lib" true
-  extract "$ZIPFILE" 'lib/x86/libzygisk_ptrace.so' "$MODPATH/bin" true
-  mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace32"
-elif [ "$ARCH" = "x64" ]; then
+# 64-bit only, on every device this module installs on.
+#
+# A 64-bit phone still runs a 32-bit zygote (pid "zygote", app_process32) when it
+# has 32-bit apps, and handing that zygote to a 32-bit tracer crashed a device
+# this module runs on: a null call right after __libc_init, init respawning it,
+# and a boot that never reached the UI. There is no 32-bit runtime in this
+# module any more, so the monitor's own startup check finds no 32-bit tracer and
+# leaves zygote_secondary completely alone: never handed over, never frozen,
+# never injected, never given a daemon. It boots exactly as the stock one does.
+# The cost is that 32-bit apps get no Zygisk modules; every 64-bit app is
+# unaffected.
+if [ "$ARCH" = "x64" ]; then
   ui_print "- Extracting x64 libraries"
   extract "$ZIPFILE" 'bin/x86_64/zygiskd' "$MODPATH/bin" true
   mv "$MODPATH/bin/zygiskd" "$MODPATH/bin/zygiskd64"
   extract "$ZIPFILE" 'lib/x86_64/libzygisk.so' "$MODPATH/lib64" true
   extract "$ZIPFILE" 'lib/x86_64/libzygisk_ptrace.so' "$MODPATH/bin" true
   mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace64"
-  # A 64-bit device still runs a 32-bit zygote (pid "zygote") whenever it has
-  # 32-bit apps, so the 32-bit runtime ships too and the single monitor serves
-  # both ABIs. Without it the WebUI can only report Zygote 32-bit as absent.
-  ui_print "- Extracting x86 32-bit runtime"
-  extract "$ZIPFILE" 'bin/x86/zygiskd' "$MODPATH/bin" true
-  mv "$MODPATH/bin/zygiskd" "$MODPATH/bin/zygiskd32"
-  extract "$ZIPFILE" 'lib/x86/libzygisk.so' "$MODPATH/lib" true
-  extract "$ZIPFILE" 'lib/x86/libzygisk_ptrace.so' "$MODPATH/bin" true
-  mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace32"
-elif [ "$ARCH" = "arm" ]; then
-  ui_print "- Extracting arm libraries"
-  extract "$ZIPFILE" 'bin/armeabi-v7a/zygiskd' "$MODPATH/bin" true
-  mv "$MODPATH/bin/zygiskd" "$MODPATH/bin/zygiskd32"
-  extract "$ZIPFILE" 'lib/armeabi-v7a/libzygisk.so' "$MODPATH/lib" true
-  extract "$ZIPFILE" 'lib/armeabi-v7a/libzygisk_ptrace.so' "$MODPATH/bin" true
-  mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace32"
 elif [ "$ARCH" = "arm64" ]; then
   ui_print "- Extracting arm64 libraries"
   extract "$ZIPFILE" 'bin/arm64-v8a/zygiskd' "$MODPATH/bin" true
@@ -173,25 +161,16 @@ elif [ "$ARCH" = "arm64" ]; then
   extract "$ZIPFILE" 'lib/arm64-v8a/libzygisk.so' "$MODPATH/lib64" true
   extract "$ZIPFILE" 'lib/arm64-v8a/libzygisk_ptrace.so' "$MODPATH/bin" true
   mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace64"
-  # 64-bit only on arm64, on purpose. A 64-bit device still runs a 32-bit
-  # zygote (pid "zygote", /system/bin/app_process32) whenever it has 32-bit
-  # apps, and that zygote is where this module killed a device: handing
-  # zygote_secondary to the 32-bit tracer crashed it with a null call right
-  # after __libc_init, init respawned it, it crashed again, and the boot never
-  # reached the UI. The 32-bit runtime is therefore not installed, so
-  # ./bin/zygisk-ptrace32 does not exist, the monitor's own startup check sees
-  # it missing and disables that ABI: zygote_secondary is never handed over,
-  # never frozen, never injected and never given a daemon, and it boots exactly
-  # as the stock one does. The cost is that 32-bit apps get no Zygisk modules
-  # (no LSPosed hooks in them); every 64-bit app is unaffected.
-  ui_print "- 64-bit only: the 32-bit runtime is not installed (zygote_secondary is left alone)"
-  # Magisk upgrades a module in place, so a 32-bit runtime from an earlier flash
-  # survives an install that no longer ships one. The monitor enables an ABI by
-  # checking that its tracer is executable, so a leftover bin/zygisk-ptrace32
-  # would quietly hand zygote_secondary over again, which is exactly the hang
-  # this branch exists to prevent.
-  rm -f "$MODPATH/bin/zygisk-ptrace32" "$MODPATH/bin/zygiskd32"
+else
+  abort "! This module is 64-bit only: $ARCH is not supported"
 fi
+
+# Magisk upgrades a module in place, so files from an earlier flash survive an
+# install that no longer ships them. The monitor enables an ABI by checking that
+# its tracer is executable, so a leftover 32-bit tracer from an older build
+# would quietly hand zygote_secondary over again, which is the crash this
+# module exists to avoid. Removed here, unconditionally.
+rm -f "$MODPATH/bin/zygisk-ptrace32" "$MODPATH/bin/zygiskd32"
 
 ui_print "- Setting permissions"
 set_perm_recursive "$MODPATH/bin" 0 0 0755 0755
