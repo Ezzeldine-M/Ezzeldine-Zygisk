@@ -4,6 +4,29 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **The boot-state properties are normalized, late and gently.** In the
+    late-start service stage only - never before the boot has finished - the
+    module reads each property, then sets it with resetprop: verified boot
+    green, flash locked, vbmeta locked, verity enforcing, not debuggable, secure
+    adb, user build, release keys. Old and new value are logged for every write,
+    a failed write is logged and skipped, and `ro.build.selinux` plus any
+    `persist.logd.size*` Magisk left behind are removed. When KnoxPatch Enhancer
+    is installed and enabled the four warranty bits are left to it, so the two
+    modules never write the same property. `su -c 'touch
+    /data/adb/ezzzygisk/no_props'` turns the whole layer off without reflashing.
+
+*   **The mount hiding only hides what a process can actually see.** The paths
+    that are root-only on a stock ROM (`/data/adb`, `/.magisk`, `/cache/.magisk`,
+    `/magisk`, `/debug_ramdisk`, `/sbin`, `/data/unencrypted/adb`) are no longer
+    over-mounted by default: an app cannot read them anyway. The check is made
+    per path at runtime, so a ROM that leaves one of them world-accessible still
+    gets the over-mount. `/data/local/tmp` keeps its over-mount and keeps its
+    shell:shell 0771 owner and mode. A hidden file is now an empty regular file
+    carrying the original mode instead of `/dev/null`, which was a character
+    device where a binary used to be. After the switch the namespace is read back
+    and any mount the root solution still owns is logged as "unexpected mount
+    survived".
+
 *   **A pipe in a module's own description no longer hides its switch.**
     Integrity Box writes "•• Pixel 11 | v54" into its description, and a status
     row is pipe-delimited, so one pipe shifted every field after it: the

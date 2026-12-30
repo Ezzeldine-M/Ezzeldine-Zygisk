@@ -561,18 +561,25 @@ fn is_stock_mount(mount_point: &str, mount_source: Option<&str>, denied: bool) -
 /// table. Directories are over-mounted with an empty tmpfs, files with
 /// /dev/null, so the process sees nothing there while the real filesystem keeps
 /// them. Every one of these happens inside the private namespace only.
-const ARTIFACT_DIRS: [&str; 10] = [
+/// Directories the root solutions use that are DAC/MAC-protected on a stock
+/// ROM: an unprivileged app cannot read them even with the mount gone, so an
+/// over-mount buys nothing there and costs a mount in every namespace. They are
+/// still hidden when this ROM leaves one world-accessible, because the check is
+/// made per path at runtime rather than assumed from the path's name.
+const ARTIFACT_DIRS_PROTECTED: [&str; 7] = [
     "/.magisk",
     "/cache/.magisk",
     "/data/adb",
-    "/data/local/tmp",
     "/data/unencrypted/adb",
     "/debug_ramdisk",
     "/magisk",
     "/sbin",
-    "/system/xbin",
-    "/vendor/xbin",
 ];
+
+/// Directories that are world-accessible on a stock ROM, so any process can
+/// read them: these keep their empty over-mount. `/data/local/tmp` is here
+/// because it is shell:shell 0771, not because it is private.
+const ARTIFACT_DIRS_WORLD: [&str; 3] = ["/data/local/tmp", "/system/xbin", "/vendor/xbin"];
 
 const ARTIFACT_FILES: [&str; 7] = [
     "/init.magisk.rc",
@@ -585,53 +592,168 @@ const ARTIFACT_FILES: [&str; 7] = [
 ];
 
 /// Hides the file-based leftovers of a root solution in the current namespace.
+///
+/// Every step is subtractive and every failure is logged and skipped: a path
+/// that cannot be hidden must never take the namespace, or the process that
+/// asked for it, down.
 fn hide_root_artifacts() {
-    for dir in ARTIFACT_DIRS {
-        if Path::new(dir).is_dir() {
-            overmount(dir, true);
+    let mut hidden: Vec<String> = Vec::new();
+    for dir in ARTIFACT_DIRS_WORLD {
+        if Path::new(dir).is_dir() && overmount_dir(dir) {
+            hidden.push(dir.to_string());
+        }
+    }
+    for dir in ARTIFACT_DIRS_PROTECTED {
+        if !Path::new(dir).is_dir() {
+            continue;
+        }
+        // An unknown answer keeps the old behaviour: hide it.
+        if world_accessible(dir) == Some(false) {
+            debug!("{dir} is not world-accessible; no over-mount needed");
+            continue;
+        }
+        if overmount_dir(dir) {
+            hidden.push(dir.to_string());
         }
     }
     for file in ARTIFACT_FILES {
-        if Path::new(file).exists() {
-            overmount(file, false);
+        if Path::new(file).exists() && overmount_file(file) {
+            hidden.push(file.to_string());
         }
     }
+    assert_hidden(&hidden);
 }
 
-/// Over-mounts one path inside the current namespace. A directory gets an empty
-/// tmpfs, a file gets /dev/null bound over it. Failure is logged and ignored: a
-/// path that cannot be hidden must not take the process down with it.
-fn overmount(path: &str, is_dir: bool) {
-    let Ok(target) = CString::new(path) else { return };
-    let (source, fs_type, flags, data) = if is_dir {
-        (
-            CString::new("tmpfs").unwrap(),
-            CString::new("tmpfs").unwrap(),
-            libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
-            Some(CString::new("size=0").unwrap()),
-        )
-    } else {
-        (
-            CString::new("/dev/null").unwrap(),
-            CString::new("none").unwrap(),
-            libc::MS_BIND,
-            None,
-        )
+/// Whether an unprivileged process can reach this path at all: the "other"
+/// permission bits are all an app is left with. `None` when the metadata cannot
+/// be read, which the caller treats as "assume it is reachable".
+fn world_accessible(path: &str) -> Option<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::metadata(path).ok()?;
+    Some(meta.mode() & 0o007 != 0)
+}
+
+/// Over-mounts an empty tmpfs over a directory inside the current namespace and
+/// puts the directory's original owner and mode back on the mount point.
+///
+/// The mode matters for `/data/local/tmp`: it is shell:shell 0771, and a
+/// process that was allowed to write there must not start failing because the
+/// mount replaced its permissions with the tmpfs default.
+fn overmount_dir(path: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let original = fs::metadata(path).ok();
+    let Ok(target) = CString::new(path) else {
+        return false;
     };
+    let source = CString::new("tmpfs").unwrap();
+    let fs_type = CString::new("tmpfs").unwrap();
+    let data = CString::new("size=0").unwrap();
     let ret = unsafe {
         libc::mount(
             source.as_ptr(),
             target.as_ptr(),
             fs_type.as_ptr(),
-            flags,
-            data.as_ref()
-                .map_or(std::ptr::null(), |d| d.as_ptr() as *const libc::c_void),
+            libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+            data.as_ptr() as *const libc::c_void,
         )
     };
-    if ret == 0 {
-        debug!("hid root artifact {path}");
-    } else {
+    if ret != 0 {
         debug!("could not hide {path}: {}", Error::last_os_error());
+        return false;
+    }
+    if let Some(meta) = original {
+        unsafe {
+            libc::chown(target.as_ptr(), meta.uid(), meta.gid());
+            libc::chmod(target.as_ptr(), (meta.mode() & 0o7777) as libc::mode_t);
+        }
+    }
+    debug!("hid root artifact directory {path}");
+    true
+}
+
+/// Over-mounts an empty regular file with the artifact's own mode over a file
+/// inside the current namespace.
+fn overmount_file(path: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    let mode = meta.mode() & 0o7777;
+    let Some(source) = private_file_with_mode(mode) else {
+        return false;
+    };
+    let (Ok(source_c), Ok(target_c)) = (CString::new(source), CString::new(path.to_string())) else {
+        return false;
+    };
+    let ret = unsafe {
+        libc::mount(
+            source_c.as_ptr(),
+            target_c.as_ptr(),
+            std::ptr::null(),
+            libc::MS_BIND,
+            std::ptr::null(),
+        )
+    };
+    if ret != 0 {
+        debug!("could not hide {path}: {}", Error::last_os_error());
+        return false;
+    }
+    debug!("hid root artifact file {path}");
+    true
+}
+
+/// An empty regular file we own, with this mode, to bind over a file artifact.
+///
+/// `/dev/null` was the old source, and a character device where a binary used
+/// to be is a tell in itself. An empty regular file carrying the original mode
+/// is not. One file per mode, because a bind shares the inode: the mode cannot
+/// be changed per target after the fact.
+fn private_file_with_mode(mode: u32) -> Option<String> {
+    let dir = crate::constants::PATH_SOCKET_DIR;
+    fs::create_dir_all(dir).ok()?;
+    let path = format!("{dir}/.hidefile.{mode:o}");
+    if !Path::new(&path).exists() {
+        fs::File::create(&path).ok()?;
+        let c = CString::new(path.clone()).ok()?;
+        unsafe {
+            libc::chmod(c.as_ptr(), mode as libc::mode_t);
+        }
+    }
+    Some(path)
+}
+
+/// Checks the namespace that was just built and says so loudly when a mount the
+/// root solution owns survived it. Silence here would mean an app is told it is
+/// clean while a detector inside it can still see the solution.
+fn assert_hidden(hidden: &[String]) {
+    let Ok(process) = Process::myself() else {
+        return;
+    };
+    let Ok(infos) = process.mountinfo() else {
+        return;
+    };
+    for path in hidden {
+        let present = infos
+            .iter()
+            .any(|info| info.mount_point.to_str() == Some(path.as_str()));
+        if !present {
+            log::warn!("unexpected mount survived: {path}");
+        }
+    }
+    for info in &infos {
+        let mount_point = info.mount_point.to_str().unwrap_or("");
+        if mount_point.is_empty() || hidden.iter().any(|path| path == mount_point) {
+            continue;
+        }
+        if belongs_to_root_solution(
+            info.root.as_str(),
+            mount_point,
+            info.mount_source.as_deref(),
+            &info.mount_options,
+            &info.super_options,
+        ) {
+            log::warn!("unexpected mount survived: {mount_point}");
+        }
     }
 }
 

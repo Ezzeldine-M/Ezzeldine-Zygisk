@@ -81,6 +81,87 @@ else
   ezz_log "no 'magisk' in PATH: skipping the classic-module service mirror"
 fi
 
+# ------------------------------------------------------------------------------
+# Boot-state property normalizer.
+#
+# This runs here, in the late-start service stage, and nowhere earlier: nothing
+# in this file may affect the boot itself. Every write is best effort, logged,
+# and carries on after a failure. The values only describe a boot state that a
+# locked, verified device already has, so a write either changes nothing or
+# restores what the platform would report on its own.
+#
+# Turn the whole block off without reflashing:
+#   su -c 'touch /data/adb/ezzzygisk/no_props'
+# and turn it back on with:
+#   su -c 'rm /data/adb/ezzzygisk/no_props'
+# ------------------------------------------------------------------------------
+EZZ_NO_PROPS="$EZZ_DIR/no_props"
+
+ezz_prop() {
+  _name=$1
+  _value=$2
+  _old=$(getprop "$_name" 2>/dev/null)
+  if resetprop -n "$_name" "$_value" 2>/dev/null; then
+    ezz_log "prop $_name: ${_old:-<unset>} -> $_value"
+  else
+    ezz_log "prop $_name: write failed (was ${_old:-<unset>}), carrying on"
+  fi
+}
+
+ezz_del_prop() {
+  _name=$1
+  _old=$(getprop "$_name" 2>/dev/null)
+  [ -n "$_old" ] || return 0
+  if resetprop --delete "$_name" 2>/dev/null; then
+    ezz_log "prop $_name: deleted (was $_old)"
+  else
+    ezz_log "prop $_name: delete failed (was $_old), carrying on"
+  fi
+}
+
+ezz_normalize_props() {
+  if [ -f "$EZZ_NO_PROPS" ]; then
+    ezz_log "props: $EZZ_NO_PROPS exists, leaving the property area alone"
+    return 0
+  fi
+  if ! command -v resetprop >/dev/null 2>&1; then
+    ezz_log "props: no resetprop on this root solution, skipping the property layer"
+    return 0
+  fi
+
+  # KnoxPatch Enhancer owns the warranty bits on a Samsung device. Two modules
+  # writing the same properties is how the property area ends up with holes, so
+  # when it is installed and enabled the four bits are left to it.
+  if [ -d /data/adb/modules/kp_enhancer ] && [ ! -f /data/adb/modules/kp_enhancer/disable ]; then
+    ezz_log "props: KnoxPatch Enhancer is active, leaving the warranty bits to it"
+  else
+    ezz_prop ro.boot.verifiedbootstate green
+    ezz_prop ro.boot.flash.locked 1
+    ezz_prop ro.boot.vbmeta.device_state locked
+    ezz_prop ro.secureboot.lockstate locked
+  fi
+
+  ezz_prop ro.boot.veritymode enforcing
+  ezz_prop ro.debuggable 0
+  ezz_prop ro.secure 1
+  ezz_prop ro.adb.secure 1
+  ezz_prop ro.build.type user
+  ezz_prop ro.build.tags release-keys
+  ezz_del_prop ro.build.selinux
+
+  # Magisk raises the log buffer size through persist.logd.size*, which a stock
+  # device does not carry. Only touched when Magisk is the root solution, since
+  # that is the only case where Magisk set them.
+  if [ -x /data/adb/magisk/magisk ] || [ -n "$(command -v magisk 2>/dev/null)" ]; then
+    _sizes=$(getprop 2>/dev/null | sed -n 's/^\[\(persist\.logd\.size[^]]*\)\].*/\1/p')
+    for _p in $_sizes; do
+      ezz_del_prop "$_p"
+    done
+  fi
+}
+
+ezz_normalize_props
+
 # The monitor has exactly one start path: post-fs-data.sh. An earlier revision
 # of this fork also re-entered the bootstrap here at late start; that is gone on
 # purpose. A second entry point means a second monitor (or a second daemon) can

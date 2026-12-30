@@ -1,13 +1,14 @@
 name: Build and publish the module zip
 # Repository: Ezzeldine-M/Ezzeldine-Zygisk (standalone, not a fork).
 
-# Builds the flashable Magisk/KernelSU/APatch module zip for this fork, attaches
-# it to a GitHub release tagged v<version>, and rewrites update.json so the
-# Magisk app offers that release as an update. Start it from the Actions tab
-# ("Run workflow") and give it the version to publish.
+# Builds the flashable Magisk/KernelSU/APatch module zip for this fork. By
+# default the zip is only an artifact of the run, which is what an experimental
+# build should be: nothing is published and nobody can download it as a release.
+# Tick "publish" to attach the zip to a GitHub release tagged v<version> and
+# rewrite update.json so the Magisk app offers it as an update.
 #
-# There is deliberately no push trigger: every run publishes a release, so it
-# has to be a deliberate act with an explicit version.
+# There is deliberately no push trigger: a run is a deliberate act with an
+# explicit version.
 on:
   workflow_dispatch:
     inputs:
@@ -15,6 +16,11 @@ on:
         description: "Version to publish, e.g. 1.0 or 1.0.1"
         required: true
         default: "1.0"
+      publish:
+        description: "Publish a release and update.json. Leave off for an artifact-only build."
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -162,6 +168,8 @@ jobs:
           if-no-files-found: error
 
       - name: Publish the release and the update channel
+        # Artifact-only unless the run was explicitly asked to publish.
+        if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.ver.outputs.name }}
