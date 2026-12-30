@@ -114,15 +114,17 @@ jobs:
           test -f "$work/webroot/index.html"
 
           echo "== the module is 64-bit only =="
-          for f in "$work"/bin/*; do
-            case "$f" in
-              *zygiskd64|*zygisk-ptrace64|*zygiskd|*zygisk-ptrace) ;;
+          # bin/<abi>/<binary>: only the daemon and the tracer, nothing else.
+          for f in "$work"/bin/*/*; do
+            case "$(basename "$f")" in
+              zygiskd|zygiskd64|zygisk-ptrace|zygisk-ptrace64) ;;
               *.sha256) ;;
-              *) echo "unexpected binary in bin/: $f" >&2; exit 1 ;;
+              *) echo "unexpected file in bin/: $f" >&2; exit 1 ;;
             esac
           done
-          if [ -e "$work/bin/zygisk-ptrace32" ] || [ -e "$work/bin/zygiskd32" ]; then
-            echo "a 32-bit runtime is still in the zip" >&2
+          if find "$work" -name '*32*' | grep -q .; then
+            echo "a 32-bit runtime is still in the zip:" >&2
+            find "$work" -name '*32*' >&2
             exit 1
           fi
           if [ -d "$work/lib/armeabi-v7a" ] || [ -d "$work/lib/x86" ]; then
