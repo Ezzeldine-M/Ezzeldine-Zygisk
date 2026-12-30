@@ -167,8 +167,15 @@ export function parseStatus(output: string): SystemState {
 				so32: parts[11] === "1",
 				// A row from an older runtime never reported it; keep the switch
 				// rather than hiding every row on an upgrade.
-				served: parts.length < 13 ? true : parts[12] === "1",
-				removing: parts.length < 14 ? false : parts[13] === "1",
+				// A row is exactly fourteen pipe-delimited parts (thirteen before the
+				// `removing` column existed). Anything else means a field carried the
+				// separator, so the columns cannot be trusted: keep the switch rather
+				// than claim the module is being removed.
+				served:
+					parts.length === 13 || parts.length === 14
+						? parts[12] === "1"
+						: true,
+				removing: parts.length === 14 && parts[13] === "1",
 			});
 		} else if (section === "fn" && line.startsWith("F|")) {
 			const parts = line.split("|");

@@ -4,6 +4,14 @@ The version is renumbered to 1.0.0 because this build is flashed by hand: it doe
 not need to outrank the 1.0.x test builds that came before it. The entries below
 stay as they were written.
 
+*   **A pipe in a module's own description no longer hides its switch.**
+    Integrity Box writes "•• Pixel 11 | v54" into its description, and a status
+    row is pipe-delimited, so one pipe shifted every field after it: the
+    "is it served" flag landed in the "pending removal" slot, and a module that
+    was working was drawn with a badge instead of its switch. Names, versions,
+    authors and descriptions are cleaned of the separator before a row is built,
+    and the parser now refuses a row whose field count is not exact.
+
 *   **The switch reports what happened, and it moves on the tap.** The host
     bridge reports a non-zero exit for commands that worked, so flipping a
     module announced "update module switch failed" while the module really

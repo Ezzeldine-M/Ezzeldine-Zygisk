@@ -113,6 +113,12 @@ export const STATUS_SCRIPT = [
 	// iterating the active directory alone hides new installs entirely, and
 	// then their hotplug switch can never appear. `id` is the directory
 	// basename, matching how the daemon keys modules.
+	// Every row is pipe-delimited, so a field that contains a pipe shifts every
+	// field after it. Integrity Box writes "•• Pixel 11 | v54" into its own
+	// description, which put the `served` flag in the `removing` slot: a working
+	// module was drawn with a "pending removal" badge and no switch. Free-text
+	// fields lose the separator and any carriage return before the row is built.
+	'  sane() { tr -d "\\015" | tr "|" "/"; }',
 	'  mids=""',
 	"  for d in /data/adb/modules/*/ /data/adb/modules_update/*/; do",
 	'    [ -d "$d" ] || continue',
@@ -138,10 +144,10 @@ export const STATUS_SCRIPT = [
 	'    zy=0; { [ -f "$zsrc/zygisk/arm64-v8a.so" ] || [ -f "$zsrc/zygisk/armeabi-v7a.so" ]; } && zy=1',
 	// Only Zygisk-capable modules are shown in the WebUI.
 	'    [ "$zy" = 0 ] && continue',
-	'    nm=$(sed -n "s/^name=//p" "$p" | head -n1)',
-	'    ver=$(sed -n "s/^version=//p" "$p" | head -n1)',
-	'    au=$(sed -n "s/^author=//p" "$p" | head -n1)',
-	'    ds=$(sed -n "s/^description=//p" "$p" | head -n1)',
+	'    nm=$(sed -n "s/^name=//p" "$p" | head -n1 | sane)',
+	'    ver=$(sed -n "s/^version=//p" "$p" | head -n1 | sane)',
+	'    au=$(sed -n "s/^author=//p" "$p" | head -n1 | sane)',
+	'    ds=$(sed -n "s/^description=//p" "$p" | head -n1 | sane)',
 	// The root manager's own on/off flag, in either directory. This is the same
 	// file the Magisk app flips and the same one the row's switch writes.
 	'    dis=0; { [ -f "$ad/disable" ] || [ -f "$ud/disable" ]; } && dis=1',
@@ -182,12 +188,12 @@ export const STATUS_SCRIPT = [
 	'  id=$(sed -n "s/^id=//p" "$p" | head -n1)',
 	'  case " $fids " in *" $id "*) continue ;; esac',
 	'  fids="$fids $id"',
-	'  nm=$(sed -n "s/^name=//p" "$p" | head -n1)',
-	'  ver=$(sed -n "s/^version=//p" "$p" | head -n1)',
-	'  tr=$(sed -n "s/^trigger=//p" "$p" | head -n1)',
-	'  sc=$(sed -n "s/^scope=//p" "$p" | head -n1)',
+	'  nm=$(sed -n "s/^name=//p" "$p" | head -n1 | sane)',
+	'  ver=$(sed -n "s/^version=//p" "$p" | head -n1 | sane)',
+	'  trg=$(sed -n "s/^trigger=//p" "$p" | head -n1 | sane)',
+	'  sc=$(sed -n "s/^scope=//p" "$p" | head -n1 | sane)',
 	'  st=enabled; [ -f "$d/disable" ] && st=disabled; [ -f "$d/remove" ] && st=pending_remove',
-	'  echo "F|$id|$nm|$ver|$tr|$sc|$st"',
+	'  echo "F|$id|$nm|$ver|$trg|$sc|$st"',
 	"done",
 	// A glob with no FN directory can leave some Android shells with the test
 	// command's non-zero status even though the full protocol was emitted.

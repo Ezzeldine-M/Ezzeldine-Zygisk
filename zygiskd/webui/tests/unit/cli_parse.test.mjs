@@ -90,6 +90,23 @@ describe("parseStatus", () => {
 		const parsed = parseStatus("noise\n@@modules\nnot a module row\n");
 		assert.deepEqual(parsed.modules, []);
 	});
+
+	test("never reads a shifted row as pending removal", () => {
+		// A field that carried the row separator used to push the `served` flag
+		// into the `removing` slot, so a served module was drawn with a "pending
+		// removal" badge and no switch. A row that is not exactly fourteen parts
+		// keeps its switch and is never called pending removal.
+		const parsed = parseStatus(
+			[
+				"@@modules",
+				"M|integrity-box|.Integrity Box 📦|v54|MEOWna 💅|1|0|•• Pixel 11 | v54|0|0|1|0|1|0",
+			].join("\n"),
+		);
+		assert.equal(parsed.modules.length, 1);
+		assert.equal(parsed.modules[0].removing, false);
+		assert.equal(parsed.modules[0].served, true);
+		assert.equal(parsed.modules[0].disabled, false);
+	});
 });
 
 describe("deriveOverallState", () => {
