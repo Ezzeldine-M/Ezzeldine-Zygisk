@@ -91,6 +91,25 @@ describe("parseStatus", () => {
 		assert.deepEqual(parsed.modules, []);
 	});
 
+	test("unescapes the fields the script escaped", () => {
+		// The script escapes `|` as %7C and a literal `%` as %25, so a module's
+		// own text comes back byte for byte: the pipe in Integrity Box's
+		// description renders as a pipe, not as a rewritten separator.
+		const parsed = parseStatus(
+			[
+				"@@modules",
+				"M|integrity-box|.Integrity Box 📦|v54|MEOWna 💅|1|0|•• Pixel 11 %7C v54|0|0|1|0|1|0",
+				"M|pct|100%25 %7C real|1.0|x|1|0|50%25 off|0|0|1|0|1|0",
+			].join("\n"),
+		);
+		assert.equal(parsed.modules[0].desc, "•• Pixel 11 | v54");
+		assert.equal(parsed.modules[0].removing, false);
+		assert.equal(parsed.modules[0].served, true);
+		// A literal "%7C" in the module's text survives the round trip.
+		assert.equal(parsed.modules[1].name, "100% | real");
+		assert.equal(parsed.modules[1].desc, "50% off");
+	});
+
 	test("never reads a shifted row as pending removal", () => {
 		// A field that carried the row separator used to push the `served` flag
 		// into the `removing` slot, so a served module was drawn with a "pending

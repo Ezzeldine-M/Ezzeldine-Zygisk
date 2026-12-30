@@ -116,9 +116,12 @@ export const STATUS_SCRIPT = [
 	// Every row is pipe-delimited, so a field that contains a pipe shifts every
 	// field after it. Integrity Box writes "•• Pixel 11 | v54" into its own
 	// description, which put the `served` flag in the `removing` slot: a working
-	// module was drawn with a "pending removal" badge and no switch. Free-text
-	// fields lose the separator and any carriage return before the row is built.
-	'  sane() { tr -d "\\015" | tr "|" "/"; }',
+	// module was drawn with a "pending removal" badge and no switch. The
+	// field is escaped rather than rewritten, so the WebUI shows the module's own
+	// text byte for byte: the separator becomes %7C and a literal percent %25,
+	// and the parser turns both back. A carriage return is dropped; it never
+	// belongs in a single-line row.
+	'  esc() { tr -d "\\015" | sed -e "s/%/%25/g" -e "s/|/%7C/g"; }',
 	'  mids=""',
 	"  for d in /data/adb/modules/*/ /data/adb/modules_update/*/; do",
 	'    [ -d "$d" ] || continue',
@@ -144,10 +147,10 @@ export const STATUS_SCRIPT = [
 	'    zy=0; { [ -f "$zsrc/zygisk/arm64-v8a.so" ] || [ -f "$zsrc/zygisk/armeabi-v7a.so" ]; } && zy=1',
 	// Only Zygisk-capable modules are shown in the WebUI.
 	'    [ "$zy" = 0 ] && continue',
-	'    nm=$(sed -n "s/^name=//p" "$p" | head -n1 | sane)',
-	'    ver=$(sed -n "s/^version=//p" "$p" | head -n1 | sane)',
-	'    au=$(sed -n "s/^author=//p" "$p" | head -n1 | sane)',
-	'    ds=$(sed -n "s/^description=//p" "$p" | head -n1 | sane)',
+	'    nm=$(sed -n "s/^name=//p" "$p" | head -n1 | esc)',
+	'    ver=$(sed -n "s/^version=//p" "$p" | head -n1 | esc)',
+	'    au=$(sed -n "s/^author=//p" "$p" | head -n1 | esc)',
+	'    ds=$(sed -n "s/^description=//p" "$p" | head -n1 | esc)',
 	// The root manager's own on/off flag, in either directory. This is the same
 	// file the Magisk app flips and the same one the row's switch writes.
 	'    dis=0; { [ -f "$ad/disable" ] || [ -f "$ud/disable" ]; } && dis=1',
@@ -188,10 +191,10 @@ export const STATUS_SCRIPT = [
 	'  id=$(sed -n "s/^id=//p" "$p" | head -n1)',
 	'  case " $fids " in *" $id "*) continue ;; esac',
 	'  fids="$fids $id"',
-	'  nm=$(sed -n "s/^name=//p" "$p" | head -n1 | sane)',
-	'  ver=$(sed -n "s/^version=//p" "$p" | head -n1 | sane)',
-	'  trg=$(sed -n "s/^trigger=//p" "$p" | head -n1 | sane)',
-	'  sc=$(sed -n "s/^scope=//p" "$p" | head -n1 | sane)',
+	'  nm=$(sed -n "s/^name=//p" "$p" | head -n1 | esc)',
+	'  ver=$(sed -n "s/^version=//p" "$p" | head -n1 | esc)',
+	'  trg=$(sed -n "s/^trigger=//p" "$p" | head -n1 | esc)',
+	'  sc=$(sed -n "s/^scope=//p" "$p" | head -n1 | esc)',
 	'  st=enabled; [ -f "$d/disable" ] && st=disabled; [ -f "$d/remove" ] && st=pending_remove',
 	'  echo "F|$id|$nm|$ver|$trg|$sc|$st"',
 	"done",

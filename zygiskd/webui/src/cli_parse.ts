@@ -15,6 +15,17 @@ export interface StatusKeys {
 	[key: string]: string | undefined;
 }
 
+/**
+ * Undo the row escaping. The status script escapes every free-text field so a
+ * module's own text cannot break the pipe-delimited row: `|` arrives as `%7C`
+ * and a literal `%` as `%25`. Decoding gives back the bytes in module.prop, so
+ * the WebUI shows the module's description exactly as the root manager does.
+ * `%7C` is decoded first: a literal "%7C" arrives as "%257C" and must survive.
+ */
+export function unescapeField(value: string): string {
+	return value.replace(/%7C/g, "|").replace(/%25/g, "%");
+}
+
 /** A Zygisk module row (`M|id|name|version|author|zygisk|disabled|desc|pending|off|so64|so32|served|removing`). */
 export interface ModuleInfo {
 	id: string;
@@ -155,22 +166,20 @@ export function parseStatus(output: string): SystemState {
 			const parts = line.split("|");
 			data.modules.push({
 				id: parts[1] ?? "",
-				name: parts[2] ?? "",
-				version: parts[3] ?? "",
-				author: parts[4] ?? "",
+				name: unescapeField(parts[2] ?? ""),
+				version: unescapeField(parts[3] ?? ""),
+				author: unescapeField(parts[4] ?? ""),
 				zygisk: parts[5] === "1",
 				disabled: parts[6] === "1",
-				desc: parts[7] ?? "",
+				desc: unescapeField(parts[7] ?? ""),
 				pendingUpdate: parts[8] === "1",
 				userDisabled: parts[9] === "1",
 				so64: parts[10] === "1",
 				so32: parts[11] === "1",
-				// A row from an older runtime never reported it; keep the switch
-				// rather than hiding every row on an upgrade.
 				// A row is exactly fourteen pipe-delimited parts (thirteen before the
 				// `removing` column existed). Anything else means a field carried the
-				// separator, so the columns cannot be trusted: keep the switch rather
-				// than claim the module is being removed.
+				// separator anyway, so the columns cannot be trusted: keep the switch
+				// rather than claim the module is being removed.
 				served:
 					parts.length === 13 || parts.length === 14
 						? parts[12] === "1"
@@ -181,10 +190,10 @@ export function parseStatus(output: string): SystemState {
 			const parts = line.split("|");
 			data.fns.push({
 				id: parts[1] ?? "",
-				name: parts[2] ?? "",
-				version: parts[3] ?? "",
-				trigger: parts[4] ?? "",
-				scope: parts[5] ?? "",
+				name: unescapeField(parts[2] ?? ""),
+				version: unescapeField(parts[3] ?? ""),
+				trigger: unescapeField(parts[4] ?? ""),
+				scope: unescapeField(parts[5] ?? ""),
 				status: parts[6] ?? "",
 			});
 		}
