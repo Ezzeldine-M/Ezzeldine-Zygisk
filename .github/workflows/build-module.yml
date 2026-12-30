@@ -60,25 +60,25 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - uses: android-actions/setup-android@v3
-      - name: Install the Android SDK packages
+      - uses: android-actions/setup-android@v4
+      - name: Install the Android toolchain
         run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
 
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
+          toolchain: 1.85.0
           target: aarch64-linux-android,x86_64-linux-android
-          cache: true
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version 3.5.4 --locked
 
       - uses: pnpm/action-setup@v4
         with:
-          package_json_file: zygiskd/webui/package.json
+          version: 11.25.0
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 24
           cache: pnpm
           cache-dependency-path: zygiskd/webui/pnpm-lock.yaml
 
@@ -89,6 +89,8 @@ jobs:
           pnpm build
 
       - name: Build the module zip
+        env:
+          RUSTFLAGS: ""
         run: >
           bash ./gradlew :module:zipRelease
           -PverName="${{ steps.ver.outputs.name }}"
@@ -127,6 +129,16 @@ jobs:
             echo "32-bit libraries are still in the zip" >&2
             exit 1
           fi
+          for abi in arm64-v8a x86_64; do
+            if [ ! -f "$work/lib/$abi/libzygisk.so" ] || [ ! -f "$work/lib/$abi/libzygisk_ptrace.so" ]; then
+              echo "missing 64-bit libraries for $abi" >&2
+              exit 1
+            fi
+            if [ ! -f "$work/bin/$abi/zygiskd" ]; then
+              echo "missing the daemon for $abi" >&2
+              exit 1
+            fi
+          done
 
           echo "== binaries: ABI must match their directory =="
           python3 - "$work" <<'PYEOF'
