@@ -113,15 +113,25 @@ export const STATUS_SCRIPT = [
 	// iterating the active directory alone hides new installs entirely, and
 	// then their hotplug switch can never appear. `id` is the directory
 	// basename, matching how the daemon keys modules.
-	// Every row is pipe-delimited, so a field that contains a pipe shifts every
-	// field after it. Integrity Box writes "•• Pixel 11 | v54" into its own
-	// description, which put the `served` flag in the `removing` slot: a working
-	// module was drawn with a "pending removal" badge and no switch. The
-	// field is escaped rather than rewritten, so the WebUI shows the module's own
-	// text byte for byte: the separator becomes %7C and a literal percent %25,
-	// and the parser turns both back. A carriage return is dropped; it never
-	// belongs in a single-line row.
-	'  esc() { tr -d "\\015" | sed -e "s/%/%25/g" -e "s/|/%7C/g"; }',
+	// A row is pipe-delimited, so any field that carries the separator shifts
+	// every field after it: Integrity Box writes "•• Pixel 11 | v54" into its own
+	// description, which put the `served` flag in the `removing` slot and drew a
+	// working module with a "pending removal" badge and no switch.
+	//
+	// Every field is escaped rather than rewritten, so the module's own text is
+	// shown byte for byte. The escape character is "%", so it is encoded first:
+	//   %       -> %25     the escape character itself
+	//   |       -> %7C     the field separator
+	//   CR      -> %0D     a control character that ends lines for some readers
+	//   U+2028  -> %2028   Unicode line separator
+	//   U+2029  -> %2029   Unicode paragraph separator
+	// A LF cannot reach a field: the value is taken from one line of module.prop.
+	// A NUL cannot survive a shell variable, so NULs are dropped instead of
+	// encoded. The parser undoes all of it in unescapeField().
+	'  esc() {',
+	'    cr=$(printf "\\015"); s28=$(printf "\\342\\200\\250"); s29=$(printf "\\342\\200\\251")',
+	'    tr -d "\\000" | sed -e "s/%/%25/g" -e "s/|/%7C/g" -e "s/$cr/%0D/g" -e "s/$s28/%2028/g" -e "s/$s29/%2029/g"',
+	'  }',
 	'  mids=""',
 	"  for d in /data/adb/modules/*/ /data/adb/modules_update/*/; do",
 	'    [ -d "$d" ] || continue',
@@ -182,7 +192,7 @@ export const STATUS_SCRIPT = [
 	'        { [ "$s32" = 1 ] && [ "$d32" = 1 ]; } && served=1',
 	'      fi',
 	'    fi',
-	'    echo "M|$id|$nm|$ver|$au|$zy|$dis|$ds|$pend|$off|$s64|$s32|$served|$rem"',
+	'    echo "M|$(printf %s "$id" | esc)|$nm|$ver|$au|$zy|$dis|$ds|$pend|$off|$s64|$s32|$served|$rem"',
 	"  done",
 	'echo "@@fn"',
 	'  fids=""',
@@ -196,7 +206,7 @@ export const STATUS_SCRIPT = [
 	'  trg=$(sed -n "s/^trigger=//p" "$p" | head -n1 | esc)',
 	'  sc=$(sed -n "s/^scope=//p" "$p" | head -n1 | esc)',
 	'  st=enabled; [ -f "$d/disable" ] && st=disabled; [ -f "$d/remove" ] && st=pending_remove',
-	'  echo "F|$id|$nm|$ver|$trg|$sc|$st"',
+	'  echo "F|$(printf %s "$id" | esc)|$nm|$ver|$trg|$sc|$st"',
 	"done",
 	// A glob with no FN directory can leave some Android shells with the test
 	// command's non-zero status even though the full protocol was emitted.

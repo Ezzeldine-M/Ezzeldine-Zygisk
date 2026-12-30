@@ -16,14 +16,20 @@ export interface StatusKeys {
 }
 
 /**
- * Undo the row escaping. The status script escapes every free-text field so a
- * module's own text cannot break the pipe-delimited row: `|` arrives as `%7C`
- * and a literal `%` as `%25`. Decoding gives back the bytes in module.prop, so
- * the WebUI shows the module's description exactly as the root manager does.
- * `%7C` is decoded first: a literal "%7C" arrives as "%257C" and must survive.
+ * Undo the row escaping. The status script encodes every character that could
+ * break a pipe-delimited row, so a module's own text is shown byte for byte:
+ * `|` arrives as `%7C`, CR as `%0D`, U+2028 as `%2028`, U+2029 as `%2029`, and
+ * the escape character itself as `%25`. Every code is decoded before `%25`,
+ * which is what a literal "%" turns into: a module that really contains "%7C"
+ * arrives as "%257C" and must come back as "%7C", not as a pipe.
  */
 export function unescapeField(value: string): string {
-	return value.replace(/%7C/g, "|").replace(/%25/g, "%");
+	return value
+		.replace(/%7C/g, "|")
+		.replace(/%0D/g, "\r")
+		.replace(/%2028/g, "\u2028")
+		.replace(/%2029/g, "\u2029")
+		.replace(/%25/g, "%");
 }
 
 /** A Zygisk module row (`M|id|name|version|author|zygisk|disabled|desc|pending|off|so64|so32|served|removing`). */
@@ -165,7 +171,7 @@ export function parseStatus(output: string): SystemState {
 		} else if (section === "modules" && line.startsWith("M|")) {
 			const parts = line.split("|");
 			data.modules.push({
-				id: parts[1] ?? "",
+				id: unescapeField(parts[1] ?? ""),
 				name: unescapeField(parts[2] ?? ""),
 				version: unescapeField(parts[3] ?? ""),
 				author: unescapeField(parts[4] ?? ""),
@@ -189,7 +195,7 @@ export function parseStatus(output: string): SystemState {
 		} else if (section === "fn" && line.startsWith("F|")) {
 			const parts = line.split("|");
 			data.fns.push({
-				id: parts[1] ?? "",
+				id: unescapeField(parts[1] ?? ""),
 				name: unescapeField(parts[2] ?? ""),
 				version: unescapeField(parts[3] ?? ""),
 				trigger: unescapeField(parts[4] ?? ""),

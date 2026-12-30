@@ -110,6 +110,20 @@ describe("parseStatus", () => {
 		assert.equal(parsed.modules[1].desc, "50% off");
 	});
 
+	test("decodes every escaped character back to its own byte", () => {
+		// CR, U+2028 and U+2029 are escaped too, and the escape character
+		// itself is the last thing decoded so a literal "%7C" cannot turn into
+		// a separator.
+		const parsed = parseStatus(
+			[
+				"@@modules",
+				"M|m|a%0Db|1.0|x|1|0|c%2028d%2029e%257Cf|0|0|1|0|1|0",
+			].join("\n"),
+		);
+		assert.equal(parsed.modules[0].name, "a\rb");
+		assert.equal(parsed.modules[0].desc, "c\u2028d\u2029e%7Cf");
+	});
+
 	test("never reads a shifted row as pending removal", () => {
 		// A field that carried the row separator used to push the `served` flag
 		// into the `removing` slot, so a served module was drawn with a "pending

@@ -11,7 +11,9 @@ stay as they were written.
     was working was drawn with a badge instead of its switch. Names, versions,
     authors and descriptions are escaped when a row is built and unescaped when
     it is read, so the WebUI shows the module's own text byte for byte and the
-    pipe stays a pipe. The parser also refuses a row whose field count is not
+    pipe stays a pipe. The escape set is the separator, the escape character
+    itself, CR, and the Unicode line and paragraph separators; a module id is
+    escaped the same way. The parser also refuses a row whose field count is not
     exact.
 
 *   **The switch reports what happened, and it moves on the tap.** The host
