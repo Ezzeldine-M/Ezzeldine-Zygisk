@@ -11,17 +11,6 @@ stay as they were written.
     a 32-bit column. A phone with 32-bit apps still runs its 32-bit zygote, and
     this module now leaves that zygote completely alone.
 
-*   **The boot-state properties are normalized, late and gently.** In the
-    late-start service stage only - never before the boot has finished - the
-    module reads each property, then sets it with resetprop: verified boot
-    green, flash locked, vbmeta locked, verity enforcing, not debuggable, secure
-    adb, user build, release keys. Old and new value are logged for every write,
-    a failed write is logged and skipped, and `ro.build.selinux` plus any
-    `persist.logd.size*` Magisk left behind are removed. When KnoxPatch Enhancer
-    is installed and enabled the four warranty bits are left to it, so the two
-    modules never write the same property. `su -c 'touch
-    /data/adb/ezzzygisk/no_props'` turns the whole layer off without reflashing.
-
 *   **The mount hiding only hides what a process can actually see.** The paths
     that are root-only on a stock ROM (`/data/adb`, `/.magisk`, `/cache/.magisk`,
     `/magisk`, `/debug_ramdisk`, `/sbin`, `/data/unencrypted/adb`) are no longer
