@@ -54,6 +54,11 @@ android {
     }
 
     defaultConfig {
+        // 64-bit only. The module ships no 32-bit runtime, so building one would
+        // only put libraries in the zip that nothing loads.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
         externalNativeBuild.cmake {
             cFlags("-std=c18", *defaultCFlags)
             cppFlags("-std=c++20", *defaultCFlags)
