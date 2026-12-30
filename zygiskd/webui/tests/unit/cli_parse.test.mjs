@@ -110,6 +110,20 @@ describe("parseStatus", () => {
 		assert.equal(parsed.modules[1].desc, "50% off");
 	});
 
+	test("encodes every occurrence, not just the first", () => {
+		// Three separators and two literal percents in one field, with a literal
+		// "%7C" among them: every occurrence has to survive together, at every
+		// position, for a module we have never seen.
+		const parsed = parseStatus(
+			[
+				"@@modules",
+				"M|m|a %7C b %7C c %7C d|1.0|x|1|0|100%25 %257C 50%25 %257C end|0|0|1|0|1|0",
+			].join("\n"),
+		);
+		assert.equal(parsed.modules[0].name, "a | b | c | d");
+		assert.equal(parsed.modules[0].desc, "100% %7C 50% %7C end");
+	});
+
 	test("decodes every escaped character back to its own byte", () => {
 		// CR, U+2028 and U+2029 are escaped too, and the escape character
 		// itself is the last thing decoded so a literal "%7C" cannot turn into
