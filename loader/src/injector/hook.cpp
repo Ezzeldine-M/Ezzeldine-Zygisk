@@ -156,11 +156,13 @@ DCL_HOOK_FUNC(static int, unshare, int flags) {
                 ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Root);
             }
         } else {
-            // Always-unshare, scoped to the apps on the root manager's hiding
-            // list: the switch is made here for every path they take, not only
-            // the path that calls unshare itself. Every failure is logged inside
-            // and the process keeps the table it has, because a switch that did
-            // not happen is a worse hiding, never a broken app.
+            // The secondary trigger, for a path that unshares early. The
+            // primary one is the specialize path itself (module.cpp), which runs
+            // before zygote mounts anything for the app: switching here or there
+            // is safe, switching after those mounts is not, because setns
+            // replaces the table and the app's own data and storage mounts go
+            // with it. Scoped to the apps on the hiding list; every failure is
+            // logged inside and the process keeps the table it has.
             ZygiskContext::hide_mounts_for_this_process();
         }
     }
@@ -168,21 +170,6 @@ DCL_HOOK_FUNC(static int, unshare, int flags) {
     int res = old_unshare(flags);
     errno = 0;  // Restore errno back to 0
     return res;
-}
-
-// The other point every specialization path goes through.
-//
-// The namespace switch used to hang off the app's own unshare(CLONE_NEWNS): a
-// path that never makes that call kept the module mounts, and on a device where
-// the zygote does not unshare before it drops privileges the hiding never ran at
-// all. setresuid is called on every path, immediately before the app's own code
-// starts, so the switch is made here as well. Whichever call comes first does the
-// work; the other one sees the flag and returns.
-DCL_HOOK_FUNC(static int, setresuid, uid_t ruid, uid_t euid, uid_t suid) {
-    if (g_ctx != nullptr) {
-        ZygiskContext::hide_mounts_for_this_process();
-    }
-    return old_setresuid(ruid, euid, suid);
 }
 
 DCL_HOOK_FUNC(int, property_get, const char *key, char *value, const char *default_value) {
@@ -413,9 +400,6 @@ void HookContext::hook_plt() {
     // (including detection apps using libc directly) gets a sanitized
     // TracerPid line.  See sanitize_tracer_pid_in_buffer.
     PLT_HOOK_REGISTER(libc_dev, libc_inode, read);
-    // The second trigger for the namespace switch: every app specialization path
-    // calls setresuid before user code runs, whether or not it unshared first.
-    PLT_HOOK_REGISTER(libc_dev, libc_inode, setresuid);
 
     if (!lsplt::CommitHook(cached_map_infos)) LOGE("HookContext::hook_plt failed");
 

@@ -327,11 +327,14 @@ struct ZygiskContext {
 
     /// Switch this process into a mount namespace without the module mounts.
     ///
-    /// Called from every point a specialization can pass through — the app's own
-    /// unshare(CLONE_NEWNS) and its setresuid — because a path that never
-    /// unshares must not keep the mounts. Best effort by design: every failure is
-    /// logged and the process continues with the namespace it already has. An app
-    /// that still sees a mount is a worse outcome than an app that will not start.
+    /// Called from the specialize path itself, which runs before zygote mounts
+    /// anything for the app, and from the unshare hook for a path that unshares
+    /// early. It is deliberately never called after those mounts: setns replaces
+    /// the whole table, so a switch at the uid change would take the app's own
+    /// data and storage mounts with it and the app would start without them.
+    /// Best effort by design: every failure is logged and the process continues
+    /// with the namespace it already has. An app that still sees a mount is a
+    /// worse outcome than an app that will not start.
     static void hide_mounts_for_this_process();
 };
 

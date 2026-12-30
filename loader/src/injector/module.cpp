@@ -432,13 +432,15 @@ static void close_runtime_fds() {
         if (n <= 0) continue;
         target[n] = '\0';
         const std::string_view view(target, static_cast<size_t>(n));
-        // Only this runtime's own paths. A module's directory descriptor is
-        // deliberately left alone: LSPosed and its peers ask the daemon for it
-        // and a module that cached one must keep working, which matters more
-        // than one descriptor in a graph the self-audit now measures.
-        const bool ours = (!workdir.empty() && view.rfind(workdir, 0) == 0) ||
-                          view.find("ezzzygisk") != std::string_view::npos;
-        if (!ours) continue;
+        // Only a descriptor that is certainly ours: one whose target is inside
+        // this runtime's own work directory. A module's directory descriptor is
+        // deliberately left alone, because LSPosed and its peers ask the daemon
+        // for it and a module that cached one must keep working. The log file is
+        // left alone too: it is ours, but closing a descriptor the logger still
+        // writes to is how a reused descriptor number ends up corrupting
+        // something else, and that is a worse outcome than a leak.
+        if (workdir.empty() || view.rfind(workdir, 0) != 0) continue;
+        if (view.size() > 5 && view.substr(view.size() - 5) == ".log") continue;
         if (close(fd) == 0) {
             closed++;
             LOGV("closed runtime fd %d -> %s", fd, target);
@@ -508,11 +510,15 @@ void ZygiskContext::app_specialize_pre() {
     flags |= APP_SPECIALIZE;
     if (!skip_zygiskd) run_modules_pre();
 
-    // The first of three triggers for the namespace switch, and the only one
-    // that is our own code rather than a hook on someone else's: modules are
-    // loaded by now, so the switch cannot take their loading path away. The
-    // unshare and setresuid hooks cover every path that runs after this one,
-    // including a zygote that never unshares and one that does it late.
+    // The primary trigger for the namespace switch, and the only placement that
+    // is known to be safe. It runs in the child before zygote unshares and
+    // before zygote mounts this app's own data and storage paths, so those
+    // mounts are made inside the switched namespace instead of being thrown away
+    // by the switch. Modules are loaded by now, so it cannot take their loading
+    // path away either. The unshare hook covers a path that unshares early; the
+    // one placement that must never be used is after the mounts, because setns
+    // replaces the whole table and the app would start without its own data
+    // directory.
     hide_mounts_for_this_process();
 }
 
