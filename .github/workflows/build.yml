@@ -1,9 +1,10 @@
 name: Build the module zip
 
-# Builds the flashable Magisk/KernelSU/APatch module zip for this fork, verifies
-# it, and keeps it as an artifact of the run. Ticking "publish" additionally
-# attaches it to the release tagged v<version> and rewrites update.json so the
-# Magisk app offers it; without that tick nothing is published anywhere.
+# One workflow, one build: the flashable module zip for this fork, verified
+# before it leaves the runner and kept as an artifact. Ticking "publish"
+# additionally attaches it to the release tagged v<version> and repoints
+# update.json so the Magisk app offers it; without that tick nothing is
+# published anywhere.
 #
 # There is deliberately no push trigger: a build is a deliberate act with an
 # explicit version.
@@ -61,6 +62,7 @@ jobs:
           java-version: "21"
 
       - uses: android-actions/setup-android@v4
+
       - name: Install the Android toolchain
         run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
 
@@ -82,11 +84,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: zygiskd/webui/pnpm-lock.yaml
 
-      - name: Build the WebUI
+      - name: Install the WebUI dependencies
         working-directory: zygiskd/webui
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
+        run: pnpm install --frozen-lockfile
 
       - name: Build the module zip
         env:
@@ -108,13 +108,11 @@ jobs:
 
           echo "== module.prop =="
           cat "$work/module.prop"
-
           grep -qx "version=${{ steps.ver.outputs.name }}" "$work/module.prop"
           grep -qx "versionCode=${{ steps.ver.outputs.code }}" "$work/module.prop"
           test -f "$work/webroot/index.html"
 
           echo "== the module is 64-bit only =="
-          # bin/<abi>/<binary>: only the daemon and the tracer, nothing else.
           for f in "$work"/bin/*/*; do
             case "$(basename "$f")" in
               zygiskd|zygiskd64|zygisk-ptrace|zygisk-ptrace64) ;;
@@ -173,7 +171,36 @@ jobs:
             echo "KernelSU-only path in the startup chain"
             exit 1
           fi
+
+          echo "== no property layer =="
+          # The boot-state properties are already correct on the target device and
+          # a second writer risks a property-area hole, so nothing in this build
+          # may write one. Reading them is a different thing and is what the
+          # self-audit does, so only the writers are checked here.
+          if grep -rlniE 'resetprop|no_props' "$work" --exclude-dir=webroot; then
+            echo "property-writing code is in the zip" >&2
+            exit 1
+          fi
           echo "clean"
+
+          echo "== the self-audit shipped =="
+          if ! grep -rq 'audit_protocol' "$work/webroot/assets/"; then
+            echo "the self-audit is not in the built WebUI" >&2
+            exit 1
+          fi
+          grep -q 'audit_section' "$work/webroot/locales/strings/en.xml"
+          echo "present"
+
+          echo "== the namespace switch shipped =="
+          # The switch must be reachable from the specialize path, the unshare
+          # hook and the setresuid hook. These are string checks on a binary, so
+          # they prove the code was linked, not that the logic is right; the
+          # self-audit is what proves the behaviour.
+          for abi in arm64-v8a x86_64; do
+            strings "$work/lib/$abi/libzygisk.so" | grep -q 'strict clean namespace applied'
+            strings "$work/lib/$abi/libzygisk.so" | grep -q 'module mounts hidden by the clean namespace'
+          done
+          echo "present"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -205,7 +232,7 @@ jobs:
 
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --title "$tag" --notes-file "$notes"
-          gh release upload "$tag" "$zip"
+          gh release upload "$tag" "$zip" --clobber
 
           python3 - "$V" "$VC" "$GITHUB_REPOSITORY" "$tag" "$asset" <<'PY'
           import json, sys

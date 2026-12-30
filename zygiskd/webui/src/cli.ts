@@ -1,7 +1,10 @@
 import { type ExecResult, getBridge } from "./bridge";
 import {
+	type AuditReport,
 	decodeBase64Utf8,
 	isValidModuleId,
+	isValidPackageName,
+	parseAudit,
 	parseLogLineCount,
 	parseStatus,
 	type SystemState,
@@ -207,6 +210,123 @@ export const STATUS_SCRIPT = [
 	":",
 ].join("\n");
 
+/**
+ * The self-audit: one shell round trip that measures what a denylisted app's own
+ * uid can see, from the outside.
+ *
+ * Nothing is injected and no code of ours runs in the measured process. It reads
+ * that process's mount table, descriptors, groups and the properties the whole
+ * device shares, and it reports what our own runtime decided for it. That is the
+ * point: the two hiding mechanisms shipped before this one could not be told
+ * apart from a detection that simply did not look at them.
+ */
+export function auditScript(target: string): string {
+	return [
+		`P=${shellQuote(target)}`,
+		`W=${shellQuote(WORKDIR)}`,
+		"esc() {",
+		'  cr=$(printf "\\015"); s28=$(printf "\\342\\200\\250"); s29=$(printf "\\342\\200\\251")',
+		'  tr -d "\\000" | sed -e "s/%/%25/g" -e "s/|/%7C/g" -e "s/$cr/%0D/g" -e "s/$s28/%2028/g" -e "s/$s29/%2029/g"',
+		"}",
+		'echo "audit_protocol=1"',
+		'echo "audit_package=$P"',
+		// The uid, from the system's own package list.
+		"uid=$(awk -v p=\"$P\" '$1==p{print $2; exit}' /data/system/packages.list 2>/dev/null)",
+		'echo "audit_uid=$uid"',
+		// The root manager's own per-app hiding list, which is what decides whether
+		// this process gets the strict table or the module-tree one.
+		"dl=unknown",
+		'mb=$(command -v magisk 2>/dev/null); [ -n "$mb" ] || mb=/data/adb/magisk/magisk',
+		'if [ -x "$mb" ]; then',
+		"  v=$(\"$mb\" --sqlite \"SELECT count(*) FROM denylist WHERE package_name='$P'\" 2>/dev/null | sed -n 's/.*=//p' | head -n1)",
+		'  if [ -n "$v" ]; then',
+		'    if [ "$v" = 0 ]; then dl=0; else dl=1; fi',
+		"  fi",
+		"fi",
+		'echo "audit_denylist=$dl"',
+		// Every process of the package, and the main one specifically.
+		'pids=""; primary=""',
+		"for d in /proc/[0-9]*; do",
+		'  [ -r "$d/cmdline" ] || continue',
+		"  c=$(tr '\\000' '\\n' < \"$d/cmdline\" 2>/dev/null | head -n1)",
+		'  case "$c" in',
+		'    "$P") pids="$pids ${d#/proc/}"; [ -z "$primary" ] && primary=${d#/proc/} ;;',
+		'    "$P":*) pids="$pids ${d#/proc/}" ;;',
+		"  esac",
+		"done",
+		'echo "audit_pids=$(printf %s "$pids" | sed "s/^ //")"',
+		'echo "audit_pid=$primary"',
+		'if [ -n "$primary" ]; then echo "audit_running=1"; else echo "audit_running=0"; fi',
+		// What our own runtime did for this package. The loader logs one line per
+		// process at the moment it makes the decision, and that line is the only
+		// evidence that the switch ran rather than being assumed.
+		"st=unknown",
+		'if [ -r "$W/ezzzygisk.log" ] && grep -Fq "$P]" "$W/ezzzygisk.log" 2>/dev/null; then',
+		"  st=$(grep -F \"$P]\" \"$W/ezzzygisk.log\" | sed -n 's/.*strict clean namespace applied.*/strict/p; s/.*module mounts hidden.*/clean/p; s/.*no clean namespace available.*/failed/p' | tail -n1)",
+		"fi",
+		'if [ "$st" = unknown ]; then',
+		'  lc=$(logcat -d -t 4000 2>/dev/null | grep -F "$P]" | tail -n 5)',
+		'  case "$lc" in',
+		'    *"strict clean namespace applied"*) st=strict ;;',
+		'    *"module mounts hidden"*) st=clean ;;',
+		'    *"no clean namespace available"*) st=failed ;;',
+		"  esac",
+		"fi",
+		'[ -z "$st" ] && st=unknown',
+		'echo "audit_setns=$st"',
+		// The mount table of the app's namespace, diffed against init's: on a stock
+		// device the app's table is init's plus its own data and storage mounts, so
+		// anything else in it is something a root solution or a module put there.
+		'if [ -n "$primary" ] && [ -r "/proc/$primary/mountinfo" ]; then',
+		'  awk \'{ for (i = 1; i <= NF; i++) if ($i == "-") { fs = $(i + 1); src = $(i + 2) } print $5 "\t" fs "\t" src }\' "/proc/$primary/mountinfo" > "$W/audit.app" 2>/dev/null',
+		'  awk \'{ print $5 }\' /proc/1/mountinfo > "$W/audit.init" 2>/dev/null',
+		"  extra=0; rootn=0",
+		'  while IFS="	" read -r pt fs src; do',
+		'    [ -n "$pt" ] || continue',
+		'    grep -Fxq "$pt" "$W/audit.init" 2>/dev/null && continue',
+		"    extra=$((extra + 1))",
+		"    kind=app",
+		'    case "$pt$src" in',
+		"      *magisk*|*Magisk*|*ksu*|*KSU*|*kernelsu*|*apatch*|*APatch*|*adb*|*debug_ramdisk*|*sbin*|*zygisk*|*module*) kind=root; rootn=$((rootn + 1)) ;;",
+		"    esac",
+		'    echo "A|$(printf %s "$pt" | esc)|$(printf %s "$src" | esc)|$(printf %s "$fs" | esc)|$kind"',
+		'  done < "$W/audit.app"',
+		'  echo "audit_mount_extra=$extra"',
+		'  echo "audit_mount_root=$rootn"',
+		"fi",
+		// The descriptor graph: what a detection engine reads to find a runtime
+		// sitting inside its own process.
+		'if [ -n "$primary" ]; then',
+		"  n=0; ours=0",
+		'  for f in /proc/$primary/fd/*; do',
+		'    [ -L "$f" ] || continue',
+		'    t=$(readlink "$f" 2>/dev/null)',
+		"    n=$((n + 1))",
+		'    case "$t" in',
+		"      /data/adb/*|*ezzzygisk*|*memfd:zygisk*) ours=$((ours + 1)) ;;",
+		"    esac",
+		'    [ "$n" -le 200 ] && echo "D|${f##*/}|$(printf %s "$t" | esc)"',
+		"  done",
+		'  echo "audit_fd_total=$n"',
+		'  echo "audit_fd_ours=$ours"',
+		"fi",
+		// Supplementary groups: a process that kept a root group after dropping to
+		// its app uid is exactly what a root check looks for.
+		'if [ -n "$primary" ]; then',
+		'  g=$(sed -n "s/^Groups:[[:space:]]*//p" "/proc/$primary/status" 2>/dev/null)',
+		'  for x in $g; do echo "G|$x"; done',
+		"fi",
+		// Boot state and the properties a tamper tool leaves holes in.
+		"for k in ro.boot.verifiedbootstate ro.boot.flash.locked ro.boot.vbmeta.device_state ro.secureboot.lockstate ro.debuggable ro.secure ro.build.type ro.build.tags ro.product.model; do",
+		'  v=$(getprop "$k" 2>/dev/null)',
+		'  echo "P|$k|$(printf %s "$v" | esc)"',
+		'  if [ -z "$v" ]; then echo "H|$k"; fi',
+		"done",
+		'rm -f "$W/audit.app" "$W/audit.init" 2>/dev/null',
+		":",
+	].join("\n");
+}
+
 /** Both streams, in the order a person wants to read them. */
 function detailOf(result: ExecResult): string {
 	return [result.stdout.trim(), result.stderr.trim()]
@@ -360,6 +480,21 @@ export class Cli {
 	 */
 	async setHotplugMaster(enabled: boolean): Promise<void> {
 		await this.#setFlag(WORKDIR, "hotplug_off", !enabled, "update host setting");
+	}
+
+	/**
+	 * Measure what a denylisted app can actually see, and whether the namespace
+	 * switch ran for it. Read-only: it changes nothing on the device.
+	 */
+	async runAudit(target: string): Promise<AuditReport> {
+		if (!isValidPackageName(target)) throw new Error("invalid package name");
+		const result = await this.#exec(auditScript(target));
+		const report = parseAudit(result.stdout);
+		if (report === null) {
+			const detail = detailOf(result);
+			throw new Error(detail || `self-audit failed (exit ${result.errno})`);
+		}
+		return report;
 	}
 
 	async #runChecked(command: string, operation: string): Promise<ExecResult> {

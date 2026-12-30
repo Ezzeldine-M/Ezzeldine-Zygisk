@@ -149,31 +149,40 @@ DCL_HOOK_FUNC(static int, unshare, int flags) {
     if (g_ctx && (flags & CLONE_NEWNS) && !(g_ctx->flags & SERVER_FORK_AND_SPECIALIZE)) {
         const bool exempt =
             (g_ctx->info_flags & (PROCESS_IS_MANAGER | PROCESS_GRANTED_ROOT)) != 0;
-        if ((g_ctx->flags & HIDE_MOUNTS) != 0 && !exempt) {
-            if ((g_ctx->flags & STRICT_CLEAN) != 0) {
-                if (!ZygiskContext::update_mount_namespace(
-                        zygiskd::MountNamespace::CleanStrict)) {
-                    LOGW("strict clean namespace unavailable; falling back to the module-tree one");
-                    ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
-                }
-            } else {
-                ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
+        if (exempt) {
+            // Revert-only: a trusted app gets its modules back by switching into
+            // the copy of the namespace that was cached before the unmount.
+            if (g_hook->zygote_unmounted) {
+                ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Root);
             }
-        } else if (g_hook->zygote_unmounted) {
-            // Revert-only: the module tree was taken out of the namespace
-            // zygote shares, so this process inherited a table without it. A
-            // trusted app (and the root manager) gets its modules back by
-            // switching into the copy of the namespace that was cached before
-            // the unmount. If that copy is missing the process simply runs
-            // without module mounts, which is why the unmount is only ever
-            // performed when the copy exists.
-            ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Root);
+        } else {
+            // Always-unshare, scoped to the apps on the root manager's hiding
+            // list: the switch is made here for every path they take, not only
+            // the path that calls unshare itself. Every failure is logged inside
+            // and the process keeps the table it has, because a switch that did
+            // not happen is a worse hiding, never a broken app.
+            ZygiskContext::hide_mounts_for_this_process();
         }
     }
 
     int res = old_unshare(flags);
     errno = 0;  // Restore errno back to 0
     return res;
+}
+
+// The other point every specialization path goes through.
+//
+// The namespace switch used to hang off the app's own unshare(CLONE_NEWNS): a
+// path that never makes that call kept the module mounts, and on a device where
+// the zygote does not unshare before it drops privileges the hiding never ran at
+// all. setresuid is called on every path, immediately before the app's own code
+// starts, so the switch is made here as well. Whichever call comes first does the
+// work; the other one sees the flag and returns.
+DCL_HOOK_FUNC(static int, setresuid, uid_t ruid, uid_t euid, uid_t suid) {
+    if (g_ctx != nullptr) {
+        ZygiskContext::hide_mounts_for_this_process();
+    }
+    return old_setresuid(ruid, euid, suid);
 }
 
 DCL_HOOK_FUNC(int, property_get, const char *key, char *value, const char *default_value) {
@@ -404,6 +413,9 @@ void HookContext::hook_plt() {
     // (including detection apps using libc directly) gets a sanitized
     // TracerPid line.  See sanitize_tracer_pid_in_buffer.
     PLT_HOOK_REGISTER(libc_dev, libc_inode, read);
+    // The second trigger for the namespace switch: every app specialization path
+    // calls setresuid before user code runs, whether or not it unshared first.
+    PLT_HOOK_REGISTER(libc_dev, libc_inode, setresuid);
 
     if (!lsplt::CommitHook(cached_map_infos)) LOGE("HookContext::hook_plt failed");
 

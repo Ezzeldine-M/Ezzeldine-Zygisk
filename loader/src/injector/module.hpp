@@ -255,6 +255,11 @@ enum : uint32_t {
     /// mounts both go. The modules are still injected: the hiding is about what
     /// the process can see, not about what runs in it.
     STRICT_CLEAN = (1u << 7),
+    /// This process has already been switched into a clean mount namespace, or
+    /// the attempt has been made and failed. Either way the switch is not tried
+    /// again: a failed switch is logged once and the process keeps running with
+    /// the table it has.
+    MOUNTS_HIDDEN = (1u << 8),
 };
 
 #define DCL_PRE_POST(name)                                                                         \
@@ -319,6 +324,15 @@ struct ZygiskContext {
     bool plt_hook_commit();
 
     static bool update_mount_namespace(zygiskd::MountNamespace namespace_type);
+
+    /// Switch this process into a mount namespace without the module mounts.
+    ///
+    /// Called from every point a specialization can pass through — the app's own
+    /// unshare(CLONE_NEWNS) and its setresuid — because a path that never
+    /// unshares must not keep the mounts. Best effort by design: every failure is
+    /// logged and the process continues with the namespace it already has. An app
+    /// that still sees a mount is a worse outcome than an app that will not start.
+    static void hide_mounts_for_this_process();
 };
 
 #undef DCL_PRE_POST

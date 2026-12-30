@@ -6,11 +6,16 @@
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <lsplt.hpp>
@@ -402,6 +407,46 @@ void ZygiskContext::run_modules_post() {
     }
 }
 
+/// Close every descriptor this process holds into the module tree or the work
+/// directory.
+///
+/// The mount table is only half of what an app can see about its own process: a
+/// descriptor pointing at /data/adb tells a detection engine the same story as a
+/// visible mount, and it survives every namespace switch. Everything under
+/// /data/adb is ours by construction — a stock app process never holds one — so
+/// these are closed once the modules have been loaded and their post-specialize
+/// callbacks have run. The zygiskd connection is a socket and is not touched.
+static void close_runtime_fds() {
+    auto dir = xopen_dir("/proc/self/fd");
+    if (!dir) return;
+    const int dfd = dirfd(dir.get());
+    const std::string workdir = zygiskd::GetTmpPath();
+    int closed = 0;
+    for (dirent *entry; (entry = readdir(dir.get()));) {
+        const int fd = parse_int(entry->d_name);
+        if (fd < 0 || fd == dfd) continue;
+        char path[64];
+        snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+        char target[PATH_MAX];
+        const ssize_t n = readlink(path, target, sizeof(target) - 1);
+        if (n <= 0) continue;
+        target[n] = '\0';
+        const std::string_view view(target, static_cast<size_t>(n));
+        // Only this runtime's own paths. A module's directory descriptor is
+        // deliberately left alone: LSPosed and its peers ask the daemon for it
+        // and a module that cached one must keep working, which matters more
+        // than one descriptor in a graph the self-audit now measures.
+        const bool ours = (!workdir.empty() && view.rfind(workdir, 0) == 0) ||
+                          view.find("ezzzygisk") != std::string_view::npos;
+        if (!ours) continue;
+        if (close(fd) == 0) {
+            closed++;
+            LOGV("closed runtime fd %d -> %s", fd, target);
+        }
+    }
+    if (closed > 0) LOGI("closed %d descriptor(s) into /data/adb", closed);
+}
+
 void ZygiskContext::app_specialize_pre() {
     uid_t uid = args.app->uid;
     bool is_isolated_aid = uid >= AID_ISOLATED_START && uid <= AID_ISOLATED_END;
@@ -462,6 +507,13 @@ void ZygiskContext::app_specialize_pre() {
 
     flags |= APP_SPECIALIZE;
     if (!skip_zygiskd) run_modules_pre();
+
+    // The first of three triggers for the namespace switch, and the only one
+    // that is our own code rather than a hook on someone else's: modules are
+    // loaded by now, so the switch cannot take their loading path away. The
+    // unshare and setresuid hooks cover every path that runs after this one,
+    // including a zygote that never unshares and one that does it late.
+    hide_mounts_for_this_process();
 }
 
 void ZygiskContext::app_specialize_post() {
@@ -475,6 +527,11 @@ void ZygiskContext::app_specialize_post() {
         // module's own scripts stood down on that same variable.
         LOGI("current uid %d is the root manager", args.app->uid);
     }
+
+    // The descriptor surface is part of what this process can see about itself,
+    // so it is cleared once nothing here needs it any more. Last, because the
+    // runtime's own log descriptor may live in the work directory.
+    close_runtime_fds();
 
     // Cleanups
     env->ReleaseStringUTFChars(args.app->nice_name, process);
@@ -667,4 +724,54 @@ bool ZygiskContext::update_mount_namespace(zygiskd::MountNamespace namespace_typ
 
     close(ns_fd);
     return true;
+}
+
+/// Give this process its own copy of the namespace it was just switched into.
+///
+/// The cached clean namespace is shared: a mount made after switching into it
+/// without unsharing again would land in the copy every later app receives. The
+/// raw syscall is used on purpose — the libc symbol is hooked, and going through
+/// it here would re-enter the switch that called this function.
+static void privatize_namespace() {
+    if (syscall(SYS_unshare, CLONE_NEWNS) != 0) {
+        LOGW("could not unshare the clean namespace: %s", strerror(errno));
+    }
+}
+
+void ZygiskContext::hide_mounts_for_this_process() {
+    if (g_ctx == nullptr) return;
+    // Only app processes. system_server is never switched: it is the framework
+    // itself, and a namespace it cannot see is a framework that cannot boot.
+    if ((g_ctx->flags & APP_SPECIALIZE) == 0) return;
+    if ((g_ctx->flags & MOUNTS_HIDDEN) != 0) return;
+
+    // The root manager and any app the user granted root keep the system's own
+    // table. Taking the root solution's mounts away from the manager is exactly
+    // what makes it report the device as unrooted.
+    if ((g_ctx->info_flags & (PROCESS_IS_MANAGER | PROCESS_GRANTED_ROOT)) != 0) return;
+
+    const char *name = g_ctx->process != nullptr ? g_ctx->process : "unknown";
+
+    // Scoped to the apps on the root manager's hiding list, and to nothing else.
+    // Every other process keeps the table it inherits, so a switch that
+    // misbehaves for one app cannot reach the rest of the phone: the app comes
+    // off the list and the device is exactly as it was.
+    if ((g_ctx->info_flags & UNMOUNT_MASK) != UNMOUNT_MASK) return;
+
+    if (update_mount_namespace(zygiskd::MountNamespace::CleanStrict)) {
+        privatize_namespace();
+        g_ctx->flags |= MOUNTS_HIDDEN;
+        LOGI("[%s] on the hiding list: strict clean namespace applied", name);
+        return;
+    }
+    LOGW("[%s] strict clean namespace unavailable; trying the module-tree one", name);
+    if (update_mount_namespace(zygiskd::MountNamespace::Clean)) {
+        privatize_namespace();
+        g_ctx->flags |= MOUNTS_HIDDEN;
+        LOGI("[%s] module mounts hidden by the clean namespace", name);
+        return;
+    }
+    // Fail safe: the process keeps the namespace it has and runs normally. The
+    // flag stays clear, so the later trigger still gets its own attempt.
+    LOGW("[%s] no clean namespace available; the process keeps its mounts", name);
 }

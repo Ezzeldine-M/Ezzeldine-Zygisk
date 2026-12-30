@@ -20,13 +20,16 @@ export interface ModulesViewProps {
 	onNotify: (message: string, tone: SnackbarTone) => void;
 }
 
-/** The root manager's state for the row, following the switch while a tap is
- * in flight so the label and the switch can never disagree. */
-function stateOf(module: ModuleInfo, pending: Record<string, boolean>): string {
-	const enabled = pending[module.id] ?? !module.disabled;
-	return enabled
-		? tr("modules_state_enabled", "enabled")
-		: tr("modules_state_disabled", "disabled");
+/** What is actually happening to this module right now.
+ *
+ * This is not the switch's state: the switch is the user's saved choice, and the
+ * two only differ while the Zygisk host is off, when every module is served
+ * whatever its own switch says. With the host on the switch already answers the
+ * question, so no label is drawn at all and the row stays quiet. */
+function activeLabelOf(module: ModuleInfo): string {
+	return module.served
+		? tr("modules_state_active", "active")
+		: tr("modules_state_inactive", "not loaded");
 }
 
 function summaryOf(module: ModuleInfo): string {
@@ -144,9 +147,11 @@ export function ModulesView({
 										summary={summaryOf(module)}
 										trailing={
 											<span className="flex items-center gap-2">
-												<Badge variant="outline">
-													{stateOf(module, pending)}
-												</Badge>
+												{hostOn ? null : (
+													<Badge variant="outline">
+														{activeLabelOf(module)}
+													</Badge>
+												)}
 												<Badge variant="outline">
 													{tr("modules_pending_remove", "pending removal")}
 												</Badge>
@@ -171,10 +176,15 @@ export function ModulesView({
 										// stays visible and his choices survive for when the host
 										// goes back on.
 										disabled={!hostOn}
+										// The label is what is happening, the switch is his choice.
+										// They differ only while the host is off, so that is the
+										// only time a label has something to say.
 										trailing={
-											<Badge variant="outline">
-												{stateOf(module, pending)}
-											</Badge>
+											hostOn ? undefined : (
+												<Badge variant="outline">
+													{activeLabelOf(module)}
+												</Badge>
+											)
 										}
 										onChange={(next) => void toggle(module, next)}
 									/>
@@ -211,7 +221,7 @@ export function ModulesView({
 								)
 							: tr(
 									"modules_switch_note_host_off",
-									"The Zygisk host is off: every Zygisk module is loaded into new processes whatever its switch says, so the switches are shown but do nothing here. They still record the root manager's state, and they take effect again when the host is switched back on.",
+									"The Zygisk host is off: every Zygisk module is loaded into new processes, so each row says what is happening now. The greyed switches keep showing your own choice, and that choice takes effect again the moment the host goes back on.",
 								)}
 					</p>
 				) : null}

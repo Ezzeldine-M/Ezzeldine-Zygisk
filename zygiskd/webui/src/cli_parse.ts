@@ -296,3 +296,183 @@ export function deriveOverallState(
 	if (installed && !runtimeReady) return "installed_inactive";
 	return "unknown";
 }
+
+/* ---------------------------------------------------------------------------
+ * Self-audit
+ *
+ * What a denylisted app's uid can actually see, measured from the outside: the
+ * mounts in the app's own namespace that init does not have, the descriptors it
+ * holds, its supplementary groups, the boot properties, and whether the
+ * runtime's namespace switch ran for it. Every field is measured on the device,
+ * never inferred, which is the whole point: the two hiding mechanisms shipped
+ * before this one could not be told apart from a detection that simply did not
+ * care about them.
+ * ------------------------------------------------------------------------- */
+
+/** A package name, as `pm list packages` prints it. */
+const PACKAGE_NAME = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/;
+
+export function isValidPackageName(value: unknown): value is string {
+	return typeof value === "string" && value.length <= 200 && PACKAGE_NAME.test(value);
+}
+
+export interface AuditMount {
+	/** Mount point inside the app's namespace. */
+	point: string;
+	source: string;
+	fstype: string;
+	/** `root` when the entry names something a stock device never has. */
+	kind: string;
+}
+
+export interface AuditFd {
+	fd: string;
+	target: string;
+	/** The target points into /data/adb or at a descriptor the runtime made. */
+	ours: boolean;
+}
+
+export interface AuditProp {
+	name: string;
+	value: string;
+}
+
+export interface AuditReport {
+	packageName: string;
+	uid: string;
+	pids: string[];
+	/** The process the report was measured on: the app's main process. */
+	pid: string;
+	running: boolean;
+	/** "1", "0" or "unknown": the root manager's own per-app hiding list. */
+	denylist: string;
+	/** "ran", "not_ran" or "unknown": whether the namespace switch ran for it. */
+	setns: string;
+	mounts: AuditMount[];
+	mountExtra: number;
+	mountRoot: number;
+	fds: AuditFd[];
+	fdTotal: number;
+	fdOurs: number;
+	gids: string[];
+	props: AuditProp[];
+	/** Security-relevant properties the device does not have at all. */
+	holes: string[];
+}
+
+/** Groups a stock app process never carries; the root and system ones. */
+const SUSPICIOUS_GIDS = new Set(["0", "1000", "2000", "3004", "3010", "3011"]);
+
+export function isSuspiciousGid(gid: string): boolean {
+	return SUSPICIOUS_GIDS.has(gid);
+}
+
+function fdIsOurs(target: string): boolean {
+	return (
+		target.startsWith("/data/adb/") ||
+		target.includes("ezzzygisk") ||
+		target.includes("memfd:zygisk")
+	);
+}
+
+/** Parse the audit script's output. `null` when the run did not complete. */
+export function parseAudit(output: string): AuditReport | null {
+	const report: AuditReport = {
+		packageName: "",
+		uid: "",
+		pids: [],
+		pid: "",
+		running: false,
+		denylist: "unknown",
+		setns: "unknown",
+		mounts: [],
+		mountExtra: 0,
+		mountRoot: 0,
+		fds: [],
+		fdTotal: 0,
+		fdOurs: 0,
+		gids: [],
+		props: [],
+		holes: [],
+	};
+	let protocol = false;
+	for (const line of String(output ?? "").split("\n")) {
+		if (line.startsWith("A|")) {
+			const parts = line.split("|");
+			report.mounts.push({
+				point: unescapeField(parts[1] ?? ""),
+				source: unescapeField(parts[2] ?? ""),
+				fstype: unescapeField(parts[3] ?? ""),
+				kind: parts[4] ?? "",
+			});
+			continue;
+		}
+		if (line.startsWith("D|")) {
+			const parts = line.split("|");
+			const target = unescapeField(parts[2] ?? "");
+			report.fds.push({ fd: parts[1] ?? "", target, ours: fdIsOurs(target) });
+			continue;
+		}
+		if (line.startsWith("G|")) {
+			report.gids.push(line.slice(2).trim());
+			continue;
+		}
+		if (line.startsWith("P|")) {
+			const parts = line.split("|");
+			report.props.push({
+				name: parts[1] ?? "",
+				value: unescapeField(parts[2] ?? ""),
+			});
+			continue;
+		}
+		if (line.startsWith("H|")) {
+			report.holes.push(line.slice(2).trim());
+			continue;
+		}
+		const separator = line.indexOf("=");
+		if (separator <= 0) continue;
+		const key = line.slice(0, separator);
+		const value = line.slice(separator + 1);
+		switch (key) {
+			case "audit_protocol":
+				protocol = value === "1";
+				break;
+			case "audit_package":
+				report.packageName = value;
+				break;
+			case "audit_uid":
+				report.uid = value;
+				break;
+			case "audit_pids":
+				report.pids = value.split(/\s+/).filter((pid) => pid !== "");
+				break;
+			case "audit_pid":
+				report.pid = value;
+				break;
+			case "audit_running":
+				report.running = value === "1";
+				break;
+			case "audit_denylist":
+				report.denylist = value === "" ? "unknown" : value;
+				break;
+			case "audit_setns":
+				report.setns = value === "" ? "unknown" : value;
+				break;
+			case "audit_mount_extra":
+				report.mountExtra = Number.parseInt(value, 10) || 0;
+				break;
+			case "audit_mount_root":
+				report.mountRoot = Number.parseInt(value, 10) || 0;
+				break;
+			case "audit_fd_total":
+				report.fdTotal = Number.parseInt(value, 10) || 0;
+				break;
+			case "audit_fd_ours":
+				report.fdOurs = Number.parseInt(value, 10) || 0;
+				break;
+			default:
+				break;
+		}
+	}
+	return protocol ? report : null;
+}
