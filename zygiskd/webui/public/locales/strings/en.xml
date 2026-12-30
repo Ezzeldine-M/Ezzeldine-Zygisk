@@ -49,6 +49,8 @@
 	<string name="modules_not_served">not served by this runtime</string>
 	<string name="modules_pending_remove">pending removal</string>
 	<string name="modules_switch_note_host_off">The Zygisk host is off: every Zygisk module is loaded into new processes whatever its switch says, so the switches are shown but do nothing here. They still record the root manager's state, and they take effect again when the host is switched back on.</string>
+	<string name="modules_state_enabled">enabled</string>
+	<string name="modules_state_disabled">disabled</string>
 	<string name="modules_switch">Load into new processes</string>
 	<string name="modules_switch_note">A switch is the module's on/off state in the root manager, so Magisk shows the same thing. Serving follows on the next app launch, with no reboot; the module's own boot scripts and mounts change at the next boot.</string>
 	<string name="modules_enabled">"%s" loads into processes started from now on.</string>

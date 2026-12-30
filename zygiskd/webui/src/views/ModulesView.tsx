@@ -20,6 +20,15 @@ export interface ModulesViewProps {
 	onNotify: (message: string, tone: SnackbarTone) => void;
 }
 
+/** The root manager's state for the row, following the switch while a tap is
+ * in flight so the label and the switch can never disagree. */
+function stateOf(module: ModuleInfo, pending: Record<string, boolean>): string {
+	const enabled = pending[module.id] ?? !module.disabled;
+	return enabled
+		? tr("modules_state_enabled", "enabled")
+		: tr("modules_state_disabled", "disabled");
+}
+
 function summaryOf(module: ModuleInfo): string {
 	const parts = [
 		module.desc,
@@ -134,9 +143,14 @@ export function ModulesView({
 										title={module.name || module.id}
 										summary={summaryOf(module)}
 										trailing={
-											<Badge variant="outline">
-												{tr("modules_pending_remove", "pending removal")}
-											</Badge>
+											<span className="flex items-center gap-2">
+												<Badge variant="outline">
+													{stateOf(module, pending)}
+												</Badge>
+												<Badge variant="outline">
+													{tr("modules_pending_remove", "pending removal")}
+												</Badge>
+											</span>
 										}
 									/>
 								) : (
@@ -157,6 +171,11 @@ export function ModulesView({
 										// stays visible and his choices survive for when the host
 										// goes back on.
 										disabled={!hostOn}
+										trailing={
+											<Badge variant="outline">
+												{stateOf(module, pending)}
+											</Badge>
+										}
 										onChange={(next) => void toggle(module, next)}
 									/>
 								)}

@@ -102,7 +102,7 @@ export function SettingRow({
 }
 
 export interface SettingRowControlProps
-	extends Omit<SettingRowProps, "trailing" | "onPress" | "className"> {
+	extends Omit<SettingRowProps, "onPress" | "className"> {
 	checked: boolean;
 	onChange: (checked: boolean) => void;
 	controlId: string;
