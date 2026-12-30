@@ -152,6 +152,11 @@ export function ModulesView({
 											"Load into new processes",
 										)}
 										checked={pending[module.id] ?? !module.disabled}
+										// With the host off every module is served whatever this
+										// flag says, so the switch is shown but inert: the state
+										// stays visible and his choices survive for when the host
+										// goes back on.
+										disabled={!hostOn}
 										onChange={(next) => void toggle(module, next)}
 									/>
 								)}
@@ -187,7 +192,7 @@ export function ModulesView({
 								)
 							: tr(
 									"modules_switch_note_host_off",
-									"The Zygisk host is off: every Zygisk module is loaded into new processes whether or not it is enabled. A switch here only changes the root manager's state.",
+									"The Zygisk host is off: every Zygisk module is loaded into new processes whatever its switch says, so the switches are shown but do nothing here. They still record the root manager's state, and they take effect again when the host is switched back on.",
 								)}
 					</p>
 				) : null}
