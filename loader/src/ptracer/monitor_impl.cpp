@@ -666,11 +666,14 @@ bool AppMonitor::SigChldHandler::handleExecEvent(int pid, int &status) {
                 execl(tracer, basename(tracer), "trace", std::to_string(pid).c_str(), "--restart",
                       nullptr);
                 PLOGE("execute injector daemon");
-                kill(pid, SIGKILL);
+                // The target is still frozen from the hand-off. Resuming it is
+                // the only safe exit: killing it hands init a respawn and the
+                // same failure repeats on the next zygote, for ever.
+                kill(pid, SIGCONT);
                 _exit(1);
             } else if (p == -1) {
                 PLOGE("fork injector daemon");
-                kill(pid, SIGKILL);
+                kill(pid, SIGCONT);
             }
 
             handled = true;

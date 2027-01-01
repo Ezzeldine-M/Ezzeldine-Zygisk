@@ -154,10 +154,14 @@ static int handle_trace(int argc, char **argv) {
     }
 
     if (!trace_zygote(pid)) {
+        // Never kill the zygote here. init would respawn it, the monitor would
+        // intercept the fresh one, and a failing injection would loop for ever
+        // with the device stuck on the boot logo. Resuming it means the phone
+        // boots without injection, which is the failure we can live with.
         fprintf(stderr,
-                "error: failed to trace zygote, killing process %d to prevent system instability\n",
+                "error: failed to trace zygote (pid %d); leaving it running without injection\n",
                 pid);
-        kill(pid, SIGKILL);
+        kill(pid, SIGCONT);
         return EXIT_FAILURE;
     }
 
