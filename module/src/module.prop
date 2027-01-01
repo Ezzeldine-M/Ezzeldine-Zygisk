@@ -4,4 +4,4 @@ version=${versionName}
 versionCode=${versionCode}
 author=Ezzeldine
 updateJson=https://raw.githubusercontent.com/Ezzeldine-M/Ezzeldine-Zygisk/master/update.json
-description=🧬 Forked from OnyxZygisk · ptrace-powered Zygisk runtime · Root-agnostic · WebUI · FN modules · Hot-plug · Mount isolation
+description=🧬 Forked from Neo Zygisk · ptrace-powered Zygisk runtime · Root-agnostic · WebUI · FN modules · Hot-plug · Mount isolation
