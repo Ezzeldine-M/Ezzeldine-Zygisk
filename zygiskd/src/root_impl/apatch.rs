@@ -17,13 +17,12 @@
 
 use crate::constants::MIN_APATCH_VERSION;
 use anyhow::{Context, Result};
-use log::{debug, error, info, warn};
+use log::{debug, warn};
 use std::os::unix::fs::MetadataExt;
 use std::{
     fs,
     path::Path,
     process::{Command, Stdio},
-    sync::OnceLock,
 };
 
 /// The directory APatch installs its binaries into (upstream `defs::BINARY_DIR`).
@@ -35,9 +34,6 @@ const MANAGER_PKG: &str = "me.bmax.apatch";
 /// The package name of the FolkPatch manager app (an APatch extended branch
 /// that reuses the `apd` daemon and package_config layout).
 const FOLKPATCH_PKG: &str = "me.yuki.folk";
-/// Optional override for a repackaged manager: the file holds one package name.
-/// Read once at daemon start; absent by default.
-const EXTRA_MANAGER_PACKAGE_FILE: &str = "/data/adb/ap/manager_package";
 
 /// How often to retry reading the package config before giving up. The config
 /// is rewritten atomically (tmp + rename), but a reader can still catch the
@@ -309,63 +305,21 @@ pub fn uid_should_umount(uid: i32) -> bool {
 /// FolkPatch (an APatch extended branch) keeps the same `apd`/package_config
 /// layout but ships its Manager under `me.yuki.folk`.
 pub fn uid_is_manager(uid: i32) -> bool {
-    manager_uids().contains(&(uid as u32))
-}
-
-/// Extra manager package name, if the user configured one.
-///
-/// APatch and FolkPatch both allow a repackaged manager. The override is read
-/// from `EXTRA_MANAGER_PACKAGE_FILE` so an unknown build can be supported
-/// without guessing package names in code.
-fn extra_manager_package() -> Option<String> {
-    fs::read_to_string(EXTRA_MANAGER_PACKAGE_FILE)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|pkg| !pkg.is_empty())
-}
-
-/// UIDs of every package that can be the APatch / FolkPatch manager, resolved
-/// once across all user profiles.
-fn manager_uids() -> &'static [u32] {
-    static MANAGER_UIDS: OnceLock<Vec<u32>> = OnceLock::new();
-    MANAGER_UIDS.get_or_init(|| {
-        let mut packages: Vec<String> = vec![MANAGER_PKG.to_string(), FOLKPATCH_PKG.to_string()];
-        if let Some(extra) = extra_manager_package() {
-            packages.push(extra);
-        }
-
-        let mut uids: Vec<u32> = Vec::new();
-        for base in ["/data/user_de", "/data/user"] {
-            let Ok(users) = fs::read_dir(base) else {
-                continue;
-            };
+    for base in ["/data/user_de", "/data/user"] {
+        if let Ok(users) = fs::read_dir(base) {
             for user in users.flatten() {
-                for pkg in &packages {
-                    if let Ok(metadata) = fs::metadata(user.path().join(pkg)) {
-                        let uid = metadata.uid();
-                        if !uids.contains(&uid) {
-                            uids.push(uid);
+                for pkg in [MANAGER_PKG, FOLKPATCH_PKG] {
+                    let path = user.path().join(pkg);
+                    if let Ok(metadata) = fs::metadata(path) {
+                        if metadata.uid() == uid as u32 {
+                            return true;
                         }
                     }
                 }
             }
         }
-
-        if uids.is_empty() {
-            error!(
-                "APatch manager UID could not be resolved; the manager will be treated as an \
-                 ordinary app and may lose its own mounts"
-            );
-        } else {
-            info!("APatch manager UIDs: {:?}", uids);
-        }
-        uids
-    })
-}
-
-/// Resolves the manager UIDs now, so a failure is logged at daemon start.
-pub fn init_manager_uids() {
-    let _ = manager_uids();
+    }
+    false
 }
 
 #[cfg(test)]

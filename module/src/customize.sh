@@ -19,7 +19,7 @@ if [ "$BOOTMODE" ] && [ "$APATCH" ]; then
   if [ "$(which magisk)" ]; then
     ui_print "*********************************************************"
     ui_print "! Multiple root implementation is NOT supported!"
-    ui_print "! Please uninstall Magisk before installing Ezzeldine Zygisk"
+    ui_print "! Please uninstall Magisk before installing OnyxZygisk"
     abort    "*********************************************************"
   fi
 elif [ "$BOOTMODE" ] && [ "$KSU" ]; then
@@ -45,7 +45,7 @@ elif [ "$BOOTMODE" ] && [ "$KSU" ]; then
   if [ "$(which magisk)" ]; then
     ui_print "*********************************************************"
     ui_print "! Multiple root implementation is NOT supported!"
-    ui_print "! Please uninstall Magisk before installing Ezzeldine Zygisk"
+    ui_print "! Please uninstall Magisk before installing OnyxZygisk"
     abort    "*********************************************************"
   fi
 elif [ "$BOOTMODE" ] && [ "$MAGISK_VER_CODE" ]; then
@@ -66,14 +66,12 @@ fi
 VERSION=$(grep_prop version "${TMPDIR}/module.prop")
 ui_print "- Installing Ezzeldine Zygisk $VERSION"
 
-# Installing/updating the module is an explicit request to retry injection.
-# The hot-plug restart guard is the only state the runtime keeps across boots
-# about a previous session; clear it so a fresh install is not treated as a
-# module that just broke a boot.  Preserve the user's hotplug/ and mount-mode
-# preferences.
-EZZ_WORKDIR=/data/adb/ezzzygisk
-rm -f "$EZZ_WORKDIR/hotplug_restart_guard" \
-  "$EZZ_WORKDIR"/hotplug_activated/*.restarted
+# Installing/updating the module clears the hot-plug restart guard, so a
+# module that was unplugged for crashing system_server gets its next chance.
+# The user's hotplug/ and mount-mode preferences are preserved.
+ONYX_WORKDIR=/data/adb/ezzzygisk
+rm -f "$ONYX_WORKDIR/hotplug_restart_guard" \
+  "$ONYX_WORKDIR"/hotplug_activated/*.restarted
 
 # check android
 if [ "$API" -lt 26 ]; then
@@ -133,21 +131,18 @@ if [ ! -f "$MODPATH/webroot/index.html" ]; then
 fi
 
 mkdir "$MODPATH/bin"
-mkdir "$MODPATH/lib"
 mkdir "$MODPATH/lib64"
 
-# 64-bit only, on every device this module installs on.
-#
-# A 64-bit phone still runs a 32-bit zygote (pid "zygote", app_process32) when it
-# has 32-bit apps, and handing that zygote to a 32-bit tracer crashed a device
-# this module runs on: a null call right after __libc_init, init respawning it,
-# and a boot that never reached the UI. There is no 32-bit runtime in this
-# module any more, so the monitor's own startup check finds no 32-bit tracer and
-# leaves zygote_secondary completely alone: never handed over, never frozen,
-# never injected, never given a daemon. It boots exactly as the stock one does.
-# The cost is that 32-bit apps get no Zygisk modules; every 64-bit app is
-# unaffected.
-if [ "$ARCH" = "x64" ]; then
+# An older 32-bit install left a tracer behind. The monitor would find it and
+# hand zygote_secondary to it, which is the crash this build exists to avoid, so
+# it is removed even though nothing ships it any more.
+rm -f "$MODPATH/bin/zygisk-ptrace32" "$MODPATH/bin/zygiskd32"
+
+if [ "$ARCH" = "x86" ] || [ "$ARCH" = "arm" ]; then
+  # 64-bit only: there is no 32-bit runtime to install, and a device that cannot
+  # run a 64-bit zygote is not supported by this build.
+  abort "! This build needs a 64-bit device (ARCH=$ARCH)"
+elif [ "$ARCH" = "x64" ]; then
   ui_print "- Extracting x64 libraries"
   extract "$ZIPFILE" 'bin/x86_64/zygiskd' "$MODPATH/bin" true
   mv "$MODPATH/bin/zygiskd" "$MODPATH/bin/zygiskd64"
@@ -161,16 +156,7 @@ elif [ "$ARCH" = "arm64" ]; then
   extract "$ZIPFILE" 'lib/arm64-v8a/libzygisk.so' "$MODPATH/lib64" true
   extract "$ZIPFILE" 'lib/arm64-v8a/libzygisk_ptrace.so' "$MODPATH/bin" true
   mv "$MODPATH/bin/libzygisk_ptrace.so" "$MODPATH/bin/zygisk-ptrace64"
-else
-  abort "! This module is 64-bit only: $ARCH is not supported"
 fi
-
-# Magisk upgrades a module in place, so files from an earlier flash survive an
-# install that no longer ships them. The monitor enables an ABI by checking that
-# its tracer is executable, so a leftover 32-bit tracer from an older build
-# would quietly hand zygote_secondary over again, which is the crash this
-# module exists to avoid. Removed here, unconditionally.
-rm -f "$MODPATH/bin/zygisk-ptrace32" "$MODPATH/bin/zygiskd32"
 
 ui_print "- Setting permissions"
 set_perm_recursive "$MODPATH/bin" 0 0 0755 0755

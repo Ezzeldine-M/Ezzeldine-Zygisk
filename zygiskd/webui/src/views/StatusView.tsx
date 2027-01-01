@@ -39,6 +39,11 @@ function toneOf(value: string | undefined): StatusTone {
 }
 
 /**
+ * Mount mode is a closed set, so the label is resolved through literal keys.
+ * Building the key by concatenation would hide all three from the i18n guard,
+ * which can only see whole string literals.
+ */
+/**
  * The framework's state as one plain word, for someone who has never heard of
  * "tracing" or "not injected". The tone still never carries the meaning alone:
  * the word itself says what is happening.
@@ -66,6 +71,15 @@ function overallLabel(overall: OverallState): {
 	}
 }
 
+function mountModeLabel(mode: string): string {
+	const labels: Record<string, string> = {
+		revert: tr("settings_mount_mode_revert", "Revert only"),
+		setns: tr("settings_mount_mode_setns", "Namespace switch"),
+		global: tr("settings_mount_mode_global", "Global"),
+	};
+	return labels[mode] ?? mode;
+}
+
 function flag(on: boolean | undefined, yes: string, no: string): string {
 	if (on === undefined) return tr("common_not_available", "Not available");
 	return on ? yes : no;
@@ -78,6 +92,7 @@ export function StatusView({ snapshot }: StatusViewProps) {
 		rowValue(state?.monitor, "daemon64") ??
 		rowValue(state?.monitor, "daemon32");
 	const zygote64 = rowValue(state?.monitor, "zygote64");
+	const zygote32 = rowValue(state?.monitor, "zygote32");
 	const detail = (state?.monitor ?? []).filter((row) => row.label === null);
 	const overall = overallLabel(deriveOverallState(snapshot.status, state));
 
@@ -90,6 +105,7 @@ export function StatusView({ snapshot }: StatusViewProps) {
 		state?.keys.runtime === undefined ? undefined : state.keys.runtime === "1";
 	const hotplug =
 		state?.keys.hotplug === undefined ? undefined : state.keys.hotplug !== "0";
+	const mountMode = state?.keys.mount_mode ?? "revert";
 
 	return (
 		<>
@@ -183,6 +199,11 @@ export function StatusView({ snapshot }: StatusViewProps) {
 						value={zygote64 ?? absent}
 						tone={toneOf(zygote64)}
 					/>
+					<StatusField
+						label={tr("status_zygote32", "Zygote 32-bit")}
+						value={zygote32 ?? absent}
+						tone={toneOf(zygote32)}
+					/>
 				</Card>
 			</div>
 
@@ -210,13 +231,18 @@ export function StatusView({ snapshot }: StatusViewProps) {
 						tone={runtime === true ? "normal" : "unavailable"}
 					/>
 					<StatusField
-						label={tr("status_hotplug", "Zygisk host")}
+						label={tr("status_hotplug", "Hot-plug")}
 						value={flag(
 							hotplug,
 							tr("common_enabled", "Enabled"),
 							tr("common_disabled", "Disabled"),
 						)}
 						tone={hotplug === undefined ? "unavailable" : "normal"}
+					/>
+					<StatusField
+						label={tr("status_mount_mode", "Mount mode")}
+						value={mountModeLabel(mountMode)}
+						tone={state === null ? "unavailable" : "normal"}
 					/>
 				</Card>
 			</div>

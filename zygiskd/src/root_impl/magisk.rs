@@ -3,7 +3,7 @@
 //! Detection and interaction logic for the Magisk root solution.
 
 use crate::constants::MIN_MAGISK_VERSION;
-use log::{debug, error, info};
+use log::{debug, info};
 use std::os::unix::fs::MetadataExt;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -101,83 +101,25 @@ pub fn uid_should_umount(uid: i32) -> bool {
     false
 }
 
-/// The package name Magisk records for its own manager app.
-///
-/// `strings.requester` is what a hidden ("repackaged") Magisk app writes, so it
-/// is the only name that survives hiding. Read through `magisk --sqlite`; a
-/// failure here is logged, never silently ignored.
-fn requester_package() -> Option<String> {
-    let query = "SELECT value FROM strings WHERE key=\"requester\" LIMIT 1";
-    let output = run_command("magisk", &["--sqlite", query])?;
-    output
-        .trim()
-        .strip_prefix("value=")
-        .map(str::trim)
-        .filter(|pkg| !pkg.is_empty())
-        .map(str::to_string)
-}
-
-/// UIDs of every package that can be the Magisk manager, resolved once.
-///
-/// Three sources are unioned so that a single failure cannot make the manager
-/// invisible: the `requester` name from Magisk's database, the official package
-/// and the known third-party variants, each looked up for every user profile.
-/// An empty result is logged as an error, because it means the manager would be
-/// treated as an ordinary app.
-fn manager_uids() -> &'static [u32] {
-    static MANAGER_UIDS: OnceLock<Vec<u32>> = OnceLock::new();
-    MANAGER_UIDS.get_or_init(|| {
-        let mut packages: Vec<String> = Vec::new();
-        if let Some(pkg) = requester_package() {
-            packages.push(pkg);
-        } else {
-            debug!("Magisk did not report a requester package; scanning the known names");
-        }
-        packages.push(MAGISK_OFFICIAL_PKG.to_string());
-        for (_, pkg) in MAGISK_THIRD_PARTIES {
-            packages.push((*pkg).to_string());
-        }
-        if let Some(cached) = MAGISK_VARIANT_PKG.get() {
-            packages.push((*cached).to_string());
-        }
-        packages.dedup();
-
-        let mut uids: Vec<u32> = Vec::new();
-        for base in ["/data/user_de", "/data/user"] {
-            let Ok(users) = fs::read_dir(base) else {
-                continue;
-            };
-            for user in users.flatten() {
-                for pkg in &packages {
-                    if let Ok(metadata) = fs::metadata(user.path().join(pkg)) {
-                        let uid = metadata.uid();
-                        if !uids.contains(&uid) {
-                            uids.push(uid);
-                        }
-                    }
-                }
-            }
-        }
-
-        if uids.is_empty() {
-            error!(
-                "Magisk manager UID could not be resolved from any source; the manager will be \
-                 treated as an ordinary app and may lose its own mounts"
-            );
-        } else {
-            info!("Magisk manager UIDs: {:?}", uids);
-        }
-        uids
-    })
-}
-
-/// Resolves the manager UIDs now, so the first app launch after boot does not
-/// pay for the shell-outs and so a failure is logged at startup.
-pub fn init_manager_uids() {
-    let _ = manager_uids();
-}
-
 /// Checks if a UID belongs to the Magisk manager app.
 pub fn uid_is_manager(uid: i32) -> bool {
-    manager_uids().contains(&(uid as u32))
+    // First, try to get the 'requester' package name from the database, which is most reliable.
+    let query = "SELECT value FROM strings WHERE key=\"requester\" LIMIT 1";
+    if let Some(output) = run_command("magisk", &["--sqlite", &query]) {
+        if let Some(manager_pkg) = output.trim().strip_prefix("value=") {
+            if let Ok(metadata) = fs::metadata(format!("/data/user_de/0/{}", manager_pkg)) {
+                return metadata.uid() == uid as u32;
+            }
+        }
+    }
+
+    // Fallback to checking the cached variant package name.
+    if let Some(pkg_name) = MAGISK_VARIANT_PKG.get() {
+        if let Ok(metadata) = fs::metadata(format!("/data/user_de/0/{}", pkg_name)) {
+            return metadata.uid() == uid as u32;
+        }
+    }
+
+    debug!("Could not determine Magisk manager UID.");
+    false
 }

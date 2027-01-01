@@ -16,20 +16,6 @@
 
 constexpr auto kCPSocketName = "/" LP_SELECT("cp32", "cp64") ".sock";
 
-// Where the runtime keeps its unix sockets.
-//
-// Deliberately outside the work directory: /proc/net/unix shows the path of
-// every filesystem socket to any process that can read it, procfs is not
-// namespaced, and the clean namespace cannot hide a path in it. A socket at
-// <workdir>/cp64.sock therefore names this module to a detector that looks for
-// it. The module's startup script creates this directory with the same owner and
-// label as the work directory; Connect() still falls back to the work directory
-// when it is missing, so an install that predates it keeps working.
-//
-// Must match PATH_SOCKET_DIR in zygiskd/src/constants.rs and the directory named
-// in module/src/zygisk-init.sh.
-constexpr auto kSocketDir = "/data/adb/.bridge";
-
 class UniqueFd {
     using Fd = int;
 
@@ -111,12 +97,7 @@ enum class SocketAction {
     GetFnModuleDir = 13,
 };
 
-enum class MountNamespace { Clean, Root, CleanStrict };
-
-/// Returned by GetProcessFlags when the daemon could not be reached or could
-/// not answer. Callers must treat it as "hide the mounts" (fail closed), never
-/// as "no flags".
-constexpr uint32_t PROCESS_FLAGS_UNAVAILABLE = 0xFFFFFFFFu;
+enum class MountNamespace { Clean, Root };
 
 void Init(const char* path);
 

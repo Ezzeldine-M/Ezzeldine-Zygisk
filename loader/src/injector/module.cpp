@@ -6,16 +6,11 @@
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
 
 #include <algorithm>
-#include <climits>
-#include <cstdio>
-#include <cstring>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include <lsplt.hpp>
@@ -103,7 +98,7 @@ void ZygiskModule::setOption(zygisk::Option opt) {
     if (g_ctx == nullptr) return;
     switch (opt) {
     case zygisk::FORCE_DENYLIST_UNMOUNT:
-        g_ctx->flags |= HIDE_MOUNTS;
+        g_ctx->flags |= DO_REVERT_UNMOUNT;
         break;
     case zygisk::DLCLOSE_MODULE_LIBRARY:
         unload = true;
@@ -407,48 +402,6 @@ void ZygiskContext::run_modules_post() {
     }
 }
 
-/// Close every descriptor this process holds into the module tree or the work
-/// directory.
-///
-/// The mount table is only half of what an app can see about its own process: a
-/// descriptor pointing at /data/adb tells a detection engine the same story as a
-/// visible mount, and it survives every namespace switch. Everything under
-/// /data/adb is ours by construction — a stock app process never holds one — so
-/// these are closed once the modules have been loaded and their post-specialize
-/// callbacks have run. The zygiskd connection is a socket and is not touched.
-static void close_runtime_fds() {
-    auto dir = xopen_dir("/proc/self/fd");
-    if (!dir) return;
-    const int dfd = dirfd(dir.get());
-    const std::string workdir = zygiskd::GetTmpPath();
-    int closed = 0;
-    for (dirent *entry; (entry = readdir(dir.get()));) {
-        const int fd = parse_int(entry->d_name);
-        if (fd < 0 || fd == dfd) continue;
-        char path[64];
-        snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
-        char target[PATH_MAX];
-        const ssize_t n = readlink(path, target, sizeof(target) - 1);
-        if (n <= 0) continue;
-        target[n] = '\0';
-        const std::string_view view(target, static_cast<size_t>(n));
-        // Only a descriptor that is certainly ours: one whose target is inside
-        // this runtime's own work directory. A module's directory descriptor is
-        // deliberately left alone, because LSPosed and its peers ask the daemon
-        // for it and a module that cached one must keep working. The log file is
-        // left alone too: it is ours, but closing a descriptor the logger still
-        // writes to is how a reused descriptor number ends up corrupting
-        // something else, and that is a worse outcome than a leak.
-        if (workdir.empty() || view.rfind(workdir, 0) != 0) continue;
-        if (view.size() > 5 && view.substr(view.size() - 5) == ".log") continue;
-        if (close(fd) == 0) {
-            closed++;
-            LOGV("closed runtime fd %d -> %s", fd, target);
-        }
-    }
-    if (closed > 0) LOGI("closed %d descriptor(s) into /data/adb", closed);
-}
-
 void ZygiskContext::app_specialize_pre() {
     uid_t uid = args.app->uid;
     bool is_isolated_aid = uid >= AID_ISOLATED_START && uid <= AID_ISOLATED_END;
@@ -474,70 +427,24 @@ void ZygiskContext::app_specialize_pre() {
         }
     }
 
-    // Whether the strict clean namespace may be applied to this process. It is
-    // only allowed on a real answer from the daemon: see the failure branch.
-    bool strict_clean = true;
-    if (!skip_zygiskd && info_flags == 0) {
-        info_flags = zygiskd::GetProcessFlags(uid);
-        if (info_flags == zygiskd::PROCESS_FLAGS_UNAVAILABLE) {
-            // Fail closed, but only halfway. When the daemon cannot say whether
-            // this process is listed, the module mounts must still be hidden,
-            // so this is treated as denylisted for the mounts. The strict clean
-            // namespace is NOT applied on a guess: it also strips the root
-            // solution's own mounts, and taking those away from a process the
-            // daemon never actually listed (the root manager itself, an app the
-            // user granted root) is the kind of guess that breaks a device.
-            LOGE("[%s] process flags unavailable, hiding the module mounts only", process);
-            info_flags = PROCESS_ON_DENYLIST;
-            strict_clean = false;
-        }
-    }
+    if (!skip_zygiskd && info_flags == 0) info_flags = zygiskd::GetProcessFlags(uid);
 
-    // The root manager's own per-app hiding list is the only per-app list this
-    // module has: Magisk's denylist, KernelSU's per-app umount-modules, APatch's
-    // exclude column. A listed app gets both promises at once, because that is
-    // what a payment app needs: the module mounts and the root solution's own
-    // mounts are stripped from its mount namespace, and the modules are still
-    // injected into it, so LSPosed and every other enabled module keep working
-    // in that process.
     if ((info_flags & UNMOUNT_MASK) == UNMOUNT_MASK) {
-        LOGI("[%s] is on the root manager's hiding list: clean namespace, modules still injected",
-             process);
-        flags |= HIDE_MOUNTS;
-        if (strict_clean) flags |= STRICT_CLEAN;
+        LOGI("[%s] is on the denylist", process);
+        flags |= DO_REVERT_UNMOUNT;
     }
 
     flags |= APP_SPECIALIZE;
     if (!skip_zygiskd) run_modules_pre();
-
-    // The primary trigger for the namespace switch, and the only placement that
-    // is known to be safe. It runs in the child before zygote unshares and
-    // before zygote mounts this app's own data and storage paths, so those
-    // mounts are made inside the switched namespace instead of being thrown away
-    // by the switch. Modules are loaded by now, so it cannot take their loading
-    // path away either. The unshare hook covers a path that unshares early; the
-    // one placement that must never be used is after the mounts, because setns
-    // replaces the whole table and the app would start without its own data
-    // directory.
-    hide_mounts_for_this_process();
 }
 
 void ZygiskContext::app_specialize_post() {
     run_modules_post();
 
     if ((info_flags & PROCESS_IS_MANAGER) == PROCESS_IS_MANAGER) {
-        // The manager is recognized, but nothing is exported into it. This used
-        // to setenv ZYGISK_ENABLED=1 here, which is Magisk's own "the built-in
-        // Zygisk is running" variable: the manager app and every child it
-        // spawned then believed the built-in was on while it was off, and the
-        // module's own scripts stood down on that same variable.
-        LOGI("current uid %d is the root manager", args.app->uid);
+        LOGI("current uid %d is manager!", args.app->uid);
+        setenv("ZYGISK_ENABLED", "1", 1);
     }
-
-    // The descriptor surface is part of what this process can see about itself,
-    // so it is cleared once nothing here needs it any more. Last, because the
-    // runtime's own log descriptor may live in the work directory.
-    close_runtime_fds();
 
     // Cleanups
     env->ReleaseStringUTFChars(args.app->nice_name, process);
@@ -616,57 +523,22 @@ void ZygiskContext::nativeForkSystemServer_post() {
     fork_post();
 }
 
-/// Revert-only, upstream's default: once per zygote, take the module tree out
-/// of the namespace zygote shares with init, so nothing that inherits zygote can
-/// see the module mounts at all, including a helper or an isolated process that
-/// never goes through specialization. Trusted apps get their modules back by
-/// switching into the copy of the namespace that was cached before this.
-///
-/// Only performed when that copy exists: without it a trusted app could not
-/// regain its modules, and a runtime that silently drops modules for every app
-/// is worse than one that hides per process. The unmount itself is the module
-/// tree rule only, never the root solution's own mounts, and it skips /product,
-/// which carries the zygote resource overlay on some devices.
-/// Revert-only is off in this build unless the user opts in with a flag file.
-///
-/// It is the one change in this runtime whose unmount is global on purpose (see
-/// clean.cpp: it runs in the namespace init shares, so it cannot be contained),
-/// and the Root namespace it caches is a handle on the live namespace rather
-/// than a snapshot, so it cannot put the module mounts back for a trusted app.
-/// Both are open questions, so it stays behind an opt-in while they are settled:
-/// `touch /data/adb/ezzzygisk/revert_only`, then reboot.
-static bool revert_only_enabled() {
-    static int cached = -1;
-    if (cached < 0) {
-        std::string flag = zygiskd::GetTmpPath() + "/revert_only";
-        cached = access(flag.c_str(), F_OK) == 0 ? 1 : 0;
-        if (cached == 0) {
-            LOGI("revert-only is off in this build; the per-app switch hides the module tree "
-                 "(create %s to enable)",
-                 flag.c_str());
+bool abort_zygote_unmount(const std::vector<mount_info> &traces, uint32_t info_flags) {
+    if (traces.size() == 0) {
+        LOGV("abort unmounting zygote with an empty trace list");
+        return true;
+    }
+    bool is_magisk = info_flags & PROCESS_ROOT_IS_MAGISK;
+    for (const auto &trace : traces) {
+        if (trace.target.rfind("/product", 0) == 0) {
+            if (trace.target.rfind("/product/bin", 0) == 0) continue;
+            if (!is_magisk && trace.target != "/product") continue;
+            // workaround for zygote resource overlay (JingMatrix/NeoZygisk#26)
+            LOGV("abort unmounting zygote due to prohibited target: [%s]", trace.raw_info.c_str());
+            return true;
         }
     }
-    return cached == 1;
-}
-
-static void maybe_unmount_module_tree_from_zygote() {
-    if (g_hook == nullptr || g_hook->zygote_unmounted || g_hook->zygote_unmount_checked) return;
-    if (!revert_only_enabled()) {
-        g_hook->zygote_unmount_checked = true;
-        return;
-    }
-    g_hook->zygote_unmount_checked = true;
-
-    int fd = zygiskd::UpdateMountNamespace(zygiskd::MountNamespace::Root);
-    if (fd < 0) {
-        LOGW("revert-only skipped: no cached root namespace, keeping the per-app switch");
-        return;
-    }
-    close(fd);
-
-    const int removed = unmount_module_tree_in_current_namespace();
-    g_hook->zygote_unmounted = true;
-    LOGI("revert-only active: %d module mount(s) removed from the namespace zygote shares", removed);
+    return false;
 }
 
 void ZygiskContext::nativeForkAndSpecialize_pre() {
@@ -674,11 +546,36 @@ void ZygiskContext::nativeForkAndSpecialize_pre() {
     LOGV("pre forkAndSpecialize [%s]", process);
     flags |= APP_FORK_AND_SPECIALIZE;
 
-    maybe_unmount_module_tree_from_zygote();
+    // Direct zygote unmounting is the "revert only" mount mode only. In the
+    // "namespace switch" and "global" modes the zygote keeps its module mounts
+    // (denylisted apps are handled by setns / not at all — see the unshare
+    // hook), so this whole step is skipped.
+    if (!g_hook->zygote_unmounted && g_hook->zygote_traces.size() == 0) {
+        info_flags = zygiskd::GetProcessFlags(args.app->uid);
 
-    // Zygote keeps its module mounts for its whole life. Hiding them is the
-    // per-process job of the unshare hook in hook.cpp, so there is nothing to
-    // unmount here.
+        if (!(info_flags & (MOUNT_MODE_SETNS | MOUNT_MODE_GLOBAL))) {
+            g_hook->zygote_traces = check_zygote_traces(info_flags);
+
+            if (!abort_zygote_unmount(g_hook->zygote_traces, info_flags)) {
+                auto removal_predicate = [](const mount_info &trace) {
+                    LOGV("unmounting %s (mnt_id: %u)", trace.target.c_str(), trace.id);
+                    if (umount2(trace.target.c_str(), MNT_DETACH) == 0) {
+                        return true;  // Success: Mark for removal.
+                    } else {
+                        LOGE("failed to unmount %s: %s", trace.target.c_str(), strerror(errno));
+                        return false;  // Failure: Keep this trace in the vector.
+                    }
+                };
+
+                auto new_end = std::remove_if(g_hook->zygote_traces.begin(),
+                                              g_hook->zygote_traces.end(), removal_predicate);
+
+                g_hook->zygote_traces.erase(new_end, g_hook->zygote_traces.end());
+                g_hook->zygote_unmounted = true;
+            }
+        }
+    }
+
     fork_pre();
     if (is_child()) {
         app_specialize_pre();
@@ -698,17 +595,7 @@ void ZygiskContext::nativeForkAndSpecialize_post() {
 // -----------------------------------------------------------------
 
 bool ZygiskContext::update_mount_namespace(zygiskd::MountNamespace namespace_type) {
-    const char *type_str = "Root";
-    switch (namespace_type) {
-    case zygiskd::MountNamespace::Clean:
-        type_str = "Clean";
-        break;
-    case zygiskd::MountNamespace::CleanStrict:
-        type_str = "CleanStrict";
-        break;
-    case zygiskd::MountNamespace::Root:
-        break;
-    }
+    const char *type_str = (namespace_type == zygiskd::MountNamespace::Clean ? "Clean" : "Root");
     LOGV("updating mount namespace to type %s", type_str);
 
     int ns_fd = zygiskd::UpdateMountNamespace(namespace_type);
@@ -730,54 +617,4 @@ bool ZygiskContext::update_mount_namespace(zygiskd::MountNamespace namespace_typ
 
     close(ns_fd);
     return true;
-}
-
-/// Give this process its own copy of the namespace it was just switched into.
-///
-/// The cached clean namespace is shared: a mount made after switching into it
-/// without unsharing again would land in the copy every later app receives. The
-/// raw syscall is used on purpose — the libc symbol is hooked, and going through
-/// it here would re-enter the switch that called this function.
-static void privatize_namespace() {
-    if (syscall(SYS_unshare, CLONE_NEWNS) != 0) {
-        LOGW("could not unshare the clean namespace: %s", strerror(errno));
-    }
-}
-
-void ZygiskContext::hide_mounts_for_this_process() {
-    if (g_ctx == nullptr) return;
-    // Only app processes. system_server is never switched: it is the framework
-    // itself, and a namespace it cannot see is a framework that cannot boot.
-    if ((g_ctx->flags & APP_SPECIALIZE) == 0) return;
-    if ((g_ctx->flags & MOUNTS_HIDDEN) != 0) return;
-
-    // The root manager and any app the user granted root keep the system's own
-    // table. Taking the root solution's mounts away from the manager is exactly
-    // what makes it report the device as unrooted.
-    if ((g_ctx->info_flags & (PROCESS_IS_MANAGER | PROCESS_GRANTED_ROOT)) != 0) return;
-
-    const char *name = g_ctx->process != nullptr ? g_ctx->process : "unknown";
-
-    // Scoped to the apps on the root manager's hiding list, and to nothing else.
-    // Every other process keeps the table it inherits, so a switch that
-    // misbehaves for one app cannot reach the rest of the phone: the app comes
-    // off the list and the device is exactly as it was.
-    if ((g_ctx->info_flags & UNMOUNT_MASK) != UNMOUNT_MASK) return;
-
-    if (update_mount_namespace(zygiskd::MountNamespace::CleanStrict)) {
-        privatize_namespace();
-        g_ctx->flags |= MOUNTS_HIDDEN;
-        LOGI("[%s] on the hiding list: strict clean namespace applied", name);
-        return;
-    }
-    LOGW("[%s] strict clean namespace unavailable; trying the module-tree one", name);
-    if (update_mount_namespace(zygiskd::MountNamespace::Clean)) {
-        privatize_namespace();
-        g_ctx->flags |= MOUNTS_HIDDEN;
-        LOGI("[%s] module mounts hidden by the clean namespace", name);
-        return;
-    }
-    // Fail safe: the process keeps the namespace it has and runs normally. The
-    // flag stays clear, so the later trigger still gets its own attempt.
-    LOGW("[%s] no clean namespace available; the process keeps its mounts", name);
 }

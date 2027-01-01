@@ -86,12 +86,12 @@ export function SnackbarHost({ className }: { className?: string }) {
 						item.tone === "error" && "ring-1 ring-onx-hairline-strong",
 					)}
 				>
-					<span className="min-w-0 wrap-anywhere">{item.message}</span>
 					{item.tone === "error" ? (
 						<span aria-hidden="true" className="text-onx-label">
 							!
 						</span>
 					) : null}
+					<span className="min-w-0 wrap-anywhere">{item.message}</span>
 				</output>
 			))}
 		</div>

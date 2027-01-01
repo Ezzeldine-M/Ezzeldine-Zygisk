@@ -78,42 +78,6 @@ pub fn setup() {
     ROOT_IMPL
         .set(detect_root())
         .expect("setup() should only be called once");
-
-    // Per-app hiding is the root manager's decision, and every manager keeps it
-    // somewhere different. Say once, at startup, which list is being read, and
-    // say it just as clearly when there is none: a device whose root manager is
-    // unknown keeps working, it simply has no per-app hiding, and that must
-    // never be mistaken for a failure to boot or for a reason to stand down.
-    match get() {
-        RootImpl::Magisk => log::info!(
-            "per-app hiding list: Magisk denylist (magisk --sqlite, denylist table)"
-        ),
-        RootImpl::KernelSU => log::info!(
-            "per-app hiding list: KernelSU per-app umount-modules (kernel driver query)"
-        ),
-        RootImpl::APatch => log::info!(
-            "per-app hiding list: APatch package_config exclude column ({})",
-            apatch::CONFIG_FILE
-        ),
-        RootImpl::None => log::warn!(
-            "no supported root manager detected: running with no per-app hiding list"
-        ),
-        RootImpl::TooOld => log::warn!(
-            "the root manager is older than this module supports: running with no per-app hiding list"
-        ),
-        RootImpl::Multiple => log::warn!(
-            "more than one root manager answered: running with no per-app hiding list"
-        ),
-    }
-
-    // Resolve the manager identity once, at startup: it decides whether the
-    // root manager itself is exempt from mount hiding, so it must be settled
-    // before the first app launch and its failure must be visible in the log.
-    match get() {
-        RootImpl::Magisk => magisk::init_manager_uids(),
-        RootImpl::APatch => apatch::init_manager_uids(),
-        _ => (),
-    }
 }
 
 /// Returns a reference to the detected root implementation.

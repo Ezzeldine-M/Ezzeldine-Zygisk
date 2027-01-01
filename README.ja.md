@@ -1,14 +1,15 @@
 <div align="center">
 
-<img src="assets/tux.png" alt="Ezzeldine Zygisk" width="128">
+<img src="assets/tux.png" alt="OnyxZygisk" width="128">
 
-# Ezzeldine Zygisk
+# OnyxZygisk
 
 **あらゆる Root でそのまま動く Zygisk ランタイム。**
 
 ptrace ベースの Zygisk 実装。WebUI 内蔵、ホットスワップ対応の FN モジュール、高度な DenyList を搭載。カーネルモジュール不要。
 
-[![Release](https://img.shields.io/github/v/release/Ezzeldine-M/Ezzeldine-Zygisk?label=最新版&color=brightgreen)](https://github.com/Ezzeldine-M/Ezzeldine-Zygisk/releases/latest)
+[![Telegram](https://img.shields.io/badge/Telegram-OnyxZygisk-2CA5E0?logo=telegram&logoColor=white)](https://t.me/OnyxZygisk)
+[![Release](https://img.shields.io/github/v/release/OnyxZygisk/OnyxZygisk?label=最新版&color=brightgreen)](https://github.com/OnyxZygisk/OnyxZygisk/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · **日本語**
@@ -17,7 +18,7 @@ ptrace ベースの Zygisk 実装。WebUI 内蔵、ホットスワップ対応�
 
 ---
 
-## なぜ Ezzeldine Zygisk？
+## なぜ OnyxZygisk？
 
 ### Root 方式を問わない
 
@@ -25,7 +26,7 @@ ptrace ベースの Zygisk 実装。WebUI 内蔵、ホットスワップ対応�
 
 ### 再起動不要のワークフロー
 
-- **Zygisk host** — Zygisk モジュールの有効化・無効化に再起動不要。
+- **ホットプラグ** — Zygisk モジュールの有効化・無効化に再起動不要。
 - **FN モジュール** — 宣言的・スコープ指定・ホットスワップ可能な拡張ノード。次のアプリ起動時にすぐ反映されます。[詳細 →](docs/FN.md)
 
 ### 内蔵 WebUI
@@ -39,7 +40,7 @@ React + Vite + Tailwind CSS で構築されたフル機能のコントロール�
 | 戦略 | 仕組み |
 | :--- | :--- |
 | **Zygote アンマウント**（主戦略） | アプリプロセスが specialize される*前*に、zygote から root・モジュールのマウントを剥離。 |
-| **名前空間切り替え** | zygote はマウントを保持し、拒否リストのアプリだけを fork 時に `setns` でキャッシュ済みの完全クリーンなマウント名前空間へ移動。root マネージャーと root を許可したアプリは切り替えない。 |
+| **名前空間切り替え**（フォールバック） | fork 後、`setns` でアプリをキャッシュ済みの完全クリーンなマウント名前空間へ移動。 |
 
 `/proc/self/maps` に痕跡なし、マウントポイントの漏洩なし、ファイルディスクリプタの残留なし。
 
@@ -53,7 +54,7 @@ React + Vite + Tailwind CSS で構築されたフル機能のコントロール�
 
 ### インストール
 
-[最新リリース](https://github.com/Ezzeldine-M/Ezzeldine-Zygisk/releases/latest)から zip をダウンロードし、Root マネージャー（APatch / KernelSU / Magisk）でフラッシュして再起動。
+[最新リリース](https://github.com/OnyxZygisk/OnyxZygisk/releases/latest)から zip をダウンロードし、Root マネージャー（APatch / KernelSU / Magisk）でフラッシュして再起動。
 
 ### DenyList の設定
 
@@ -71,8 +72,8 @@ KernelSU Manager、APatch Manager、または MMRL でモジュールページ�
 ## ソースからビルド
 
 ```sh
-git clone https://github.com/Ezzeldine-M/Ezzeldine-Zygisk.git
-cd Ezzeldine-Zygisk
+git clone https://github.com/OnyxZygisk/OnyxZygisk.git
+cd OnyxZygisk
 ./gradlew :module:zipRelease
 ```
 
@@ -80,17 +81,23 @@ cd Ezzeldine-Zygisk
 
 ---
 
+## コミュニティ
+
+[![Telegram Channel](https://img.shields.io/badge/Telegram-OnyxZygisk-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/OnyxZygisk)
+
+Telegram チャンネルに参加して、リリース情報・ディスカッション・サポートを受け取りましょう。
+
 ---
 
 ## クレジット
 
-Ezzeldine Zygisk は以下のプロジェクトの上に構築され、そこから着想を得ています：
+OnyxZygisk は以下のプロジェクトの上に構築され、そこから着想を得ています：
 
 - **Zygisk API** — [topjohnwu](https://github.com/topjohnwu) / [Magisk](https://github.com/topjohnwu/Magisk)
 - **Zygisk Next** — [Dr-TSNG](https://github.com/Dr-TSNG/ZygiskNext)
 - **NeoZygisk** — [JingMatrix](https://github.com/JingMatrix/NeoZygisk)
-- **Ezzeldine Zygisk** — Ezzeldine
+- **OnyxZygisk** — Sai, Matsuzaka Yuki および[コントリビューター](https://github.com/OnyxZygisk/OnyxZygisk/graphs/contributors)
 
 ## ライセンス
 
-[AGPL-3.0](LICENSE)。Ezzeldine Zygisk は OnyxZygisk のフォークであり、OnyxZygisk は NeoZygisk (GPL-3.0) の下流であり、CSOLoader (AGPL-3.0) をインプロセスのカスタムモジュールローダーとして統合しています。GPL-3.0 §13 に基づき、結合著作物は AGPL-3.0 で頒布されます。上流の GPL-3.0 通知は保持されています — [NOTICE.md](NOTICE.md) を参照してください。
+[AGPL-3.0](LICENSE)。OnyxZygisk は NeoZygisk (GPL-3.0) の下流であり、CSOLoader (AGPL-3.0) をインプロセスのカスタムモジュールローダーとして統合しています。GPL-3.0 §13 に基づき、結合著作物は AGPL-3.0 で頒布されます。上流の GPL-3.0 通知は保持されています — [NOTICE.md](NOTICE.md) を参照してください。

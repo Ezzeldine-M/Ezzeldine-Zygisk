@@ -1,10 +1,9 @@
 name: Build the module zip
 
-# One workflow, one build: the flashable module zip for this fork, verified
-# before it leaves the runner and kept as an artifact. Ticking "publish"
-# additionally attaches it to the release tagged v<version> and repoints
-# update.json so the Magisk app offers it; without that tick nothing is
-# published anywhere.
+# One workflow, one build: the flashable module zip, verified before it leaves
+# the runner and kept as an artifact. Ticking "publish" additionally attaches it
+# to the release tagged v<version> in this repository and repoints update.json,
+# which is the only update source the module is allowed to read.
 #
 # There is deliberately no push trigger: a build is a deliberate act with an
 # explicit version.
@@ -55,6 +54,9 @@ jobs:
           VC=$((MAJOR * 10000 + MINOR * 100 + PATCH))
           echo "name=$V" >> "$GITHUB_OUTPUT"
           echo "code=$VC" >> "$GITHUB_OUTPUT"
+
+      - name: Zygote JNI hook signatures
+        run: python3 loader/src/injector/test_jni_hooks.py
 
       - uses: actions/setup-java@v4
         with:
@@ -110,16 +112,26 @@ jobs:
           cat "$work/module.prop"
           grep -qx "version=${{ steps.ver.outputs.name }}" "$work/module.prop"
           grep -qx "versionCode=${{ steps.ver.outputs.code }}" "$work/module.prop"
+          # The module stays his: id, name and author, and it updates from his repo.
+          grep -qx "id=ezzzygisk" "$work/module.prop"
+          grep -qx "name=Ezzeldine Zygisk" "$work/module.prop"
+          grep -qx "author=Ezzeldine" "$work/module.prop"
+          grep -qx "updateJson=https://raw.githubusercontent.com/${{ github.repository }}/master/update.json" "$work/module.prop"
           test -f "$work/webroot/index.html"
 
-          echo "== the module is 64-bit only =="
-          for f in "$work"/bin/*/*; do
-            case "$(basename "$f")" in
-              zygiskd|zygiskd64|zygisk-ptrace|zygisk-ptrace64) ;;
-              *.sha256) ;;
-              *) echo "unexpected file in bin/: $f" >&2; exit 1 ;;
-            esac
+          echo "== every ABI the project builds is present =="
+          for abi in arm64-v8a x86_64; do
+            if [ ! -f "$work/lib/$abi/libzygisk.so" ] || [ ! -f "$work/lib/$abi/libzygisk_ptrace.so" ]; then
+              echo "missing libraries for $abi" >&2
+              exit 1
+            fi
+            if [ ! -f "$work/bin/$abi/zygiskd" ]; then
+              echo "missing the daemon for $abi" >&2
+              exit 1
+            fi
           done
+
+          echo "== the 32-bit path is gone =="
           if find "$work" -name '*32*' | grep -q .; then
             echo "a 32-bit runtime is still in the zip:" >&2
             find "$work" -name '*32*' >&2
@@ -129,16 +141,11 @@ jobs:
             echo "32-bit libraries are still in the zip" >&2
             exit 1
           fi
-          for abi in arm64-v8a x86_64; do
-            if [ ! -f "$work/lib/$abi/libzygisk.so" ] || [ ! -f "$work/lib/$abi/libzygisk_ptrace.so" ]; then
-              echo "missing 64-bit libraries for $abi" >&2
-              exit 1
-            fi
-            if [ ! -f "$work/bin/$abi/zygiskd" ]; then
-              echo "missing the daemon for $abi" >&2
-              exit 1
-            fi
-          done
+          if grep -rq 'app_process32' "$work"; then
+            echo "something still targets app_process32" >&2
+            exit 1
+          fi
+          echo "gone"
 
           echo "== binaries: ABI must match their directory =="
           python3 - "$work" <<'PYEOF'
@@ -172,34 +179,22 @@ jobs:
             exit 1
           fi
 
-          echo "== no property layer =="
-          # The boot-state properties are already correct on the target device and
-          # a second writer risks a property-area hole, so nothing in this build
-          # may write one. Reading them is a different thing and is what the
-          # self-audit does, so only the writers are checked here.
-          if grep -rlniE 'resetprop|no_props' "$work" --exclude-dir=webroot; then
-            echo "property-writing code is in the zip" >&2
+          echo "== no latched kill switch =="
+          if grep -rniE 'injection_disabled|failsafe|boot_fail_count' "$work"; then
+            echo "a boot-loop latch is still in the zip" >&2
             exit 1
           fi
           echo "clean"
 
-          echo "== the self-audit shipped =="
-          if ! grep -rq 'audit_protocol' "$work/webroot/assets/"; then
-            echo "the self-audit is not in the built WebUI" >&2
+          echo "== the WebUI can read the log =="
+          if ! grep -rq 'ezzzygisk.log' "$work/webroot/assets/"; then
+            echo "the Logs tab does not read the runtime log file" >&2
             exit 1
           fi
-          grep -q 'audit_section' "$work/webroot/locales/strings/en.xml"
-          echo "present"
-
-          echo "== the namespace switch shipped =="
-          # The switch must be reachable from the specialize path, the unshare
-          # hook and the setresuid hook. These are string checks on a binary, so
-          # they prove the code was linked, not that the logic is right; the
-          # self-audit is what proves the behaviour.
-          for abi in arm64-v8a x86_64; do
-            strings "$work/lib/$abi/libzygisk.so" | grep -q 'strict clean namespace applied'
-            strings "$work/lib/$abi/libzygisk.so" | grep -q 'module mounts hidden by the clean namespace'
-          done
+          if ! grep -rq 'zygiskd64' "$work/webroot/assets/"; then
+            echo "the Logs tab does not filter the daemon's real tag" >&2
+            exit 1
+          fi
           echo "present"
 
       - uses: actions/upload-artifact@v4

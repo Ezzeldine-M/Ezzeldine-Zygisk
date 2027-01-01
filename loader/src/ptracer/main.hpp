@@ -1,6 +1,6 @@
 #pragma once
 
-void init_monitor(bool late_load = false);
+void init_monitor();
 bool trace_zygote(int pid);
 
 enum Command {

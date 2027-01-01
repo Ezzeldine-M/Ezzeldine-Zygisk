@@ -21,7 +21,8 @@ const STATUS_OUTPUT = [
 	"z32=0",
 	"daemon=1",
 	"hotplug=0",
-	"workdir=/data/adb/ezzzygisk",
+	"mount_mode=setns",
+	"workdir=/data/adb/onyxzygisk",
 	"@@monitor",
 	"\tmonitor: \t tracing",
 	"\tzygote64:\t injected",
@@ -29,10 +30,8 @@ const STATUS_OUTPUT = [
 	"\tModules (2):",
 	"\t\tplayintegrityfix",
 	"@@modules",
-	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix attestation|0|0|1|1|0",
-	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox|1|1|1|0|0",
-	// A row from a runtime that predates the served columns: no trailing fields.
-	"M|old_module|Old Module|1.0|someone|1|0|older runtime|0|0",
+	"M|playintegrityfix|Play Integrity Fix|v18.8|chiteroman|1|0|Fix attestation|0|0|0",
+	"M|tricky_store|Tricky Store|v1.2.1|5ec1cff|1|0|Spoof keybox|1|0|1",
 	"@@fn",
 	"F|net_guard|Network Guard|1.0|app|com.bank.*|enabled",
 ].join("\n");
@@ -43,12 +42,13 @@ describe("parseStatus", () => {
 	test("reads the key=value header", () => {
 		assert.equal(state.keys.status_protocol, "1");
 		assert.equal(state.keys.root, "KernelSU");
-		assert.equal(state.keys.workdir, "/data/adb/ezzzygisk");
+		assert.equal(state.keys.mount_mode, "setns");
+		assert.equal(state.keys.workdir, "/data/adb/onyxzygisk");
 	});
 
-	test("splits module rows into every field", () => {
-		assert.equal(state.modules.length, 3);
-		const [first, second, legacy] = state.modules;
+	test("splits module rows into all eleven fields", () => {
+		assert.equal(state.modules.length, 2);
+		const [first, second] = state.modules;
 		assert.deepEqual(first, {
 			id: "playintegrityfix",
 			name: "Play Integrity Fix",
@@ -58,18 +58,12 @@ describe("parseStatus", () => {
 			disabled: false,
 			desc: "Fix attestation",
 			pendingUpdate: false,
-			userDisabled: false,
-			so64: true,
-			served: true,
-			removing: false,
+			hotplugEnabled: false,
+			hotplugged: false,
 		});
-		// The staged-update and user-switch columns are independent flags.
+		// The staged-update and hot-plug columns are independent flags.
 		assert.equal(second.pendingUpdate, true);
-		assert.equal(second.userDisabled, true);
-		// A module this runtime cannot serve says so, and a row from an older
-		// runtime keeps its switch instead of disappearing.
-		assert.equal(second.served, false);
-		assert.equal(legacy.served, true);
+		assert.equal(second.hotplugged, true);
 	});
 
 	test("reads FN rows", () => {
@@ -88,70 +82,6 @@ describe("parseStatus", () => {
 	test("ignores rows outside any section", () => {
 		const parsed = parseStatus("noise\n@@modules\nnot a module row\n");
 		assert.deepEqual(parsed.modules, []);
-	});
-
-	test("unescapes the fields the script escaped", () => {
-		// The script escapes `|` as %7C and a literal `%` as %25, so a module's
-		// own text comes back byte for byte: the pipe in Integrity Box's
-		// description renders as a pipe, not as a rewritten separator.
-		const parsed = parseStatus(
-			[
-				"@@modules",
-				"M|integrity-box|.Integrity Box 📦|v54|MEOWna 💅|1|0|•• Pixel 11 %7C v54|0|0|1|1|0",
-				"M|pct|100%25 %7C real|1.0|x|1|0|50%25 off|0|0|1|1|0",
-			].join("\n"),
-		);
-		assert.equal(parsed.modules[0].desc, "•• Pixel 11 | v54");
-		assert.equal(parsed.modules[0].removing, false);
-		assert.equal(parsed.modules[0].served, true);
-		// A literal "%7C" in the module's text survives the round trip.
-		assert.equal(parsed.modules[1].name, "100% | real");
-		assert.equal(parsed.modules[1].desc, "50% off");
-	});
-
-	test("encodes every occurrence, not just the first", () => {
-		// Three separators and two literal percents in one field, with a literal
-		// "%7C" among them: every occurrence has to survive together, at every
-		// position, for a module we have never seen.
-		const parsed = parseStatus(
-			[
-				"@@modules",
-				"M|m|a %7C b %7C c %7C d|1.0|x|1|0|100%25 %257C 50%25 %257C end|0|0|1|1|0",
-			].join("\n"),
-		);
-		assert.equal(parsed.modules[0].name, "a | b | c | d");
-		assert.equal(parsed.modules[0].desc, "100% %7C 50% %7C end");
-	});
-
-	test("decodes every escaped character back to its own byte", () => {
-		// CR, U+2028 and U+2029 are escaped too, and the escape character
-		// itself is the last thing decoded so a literal "%7C" cannot turn into
-		// a separator.
-		const parsed = parseStatus(
-			[
-				"@@modules",
-				"M|m|a%0Db|1.0|x|1|0|c%2028d%2029e%257Cf|0|0|1|1|0",
-			].join("\n"),
-		);
-		assert.equal(parsed.modules[0].name, "a\rb");
-		assert.equal(parsed.modules[0].desc, "c\u2028d\u2029e%7Cf");
-	});
-
-	test("never reads a shifted row as pending removal", () => {
-		// A field that carried the row separator used to push the `served` flag
-		// into the `removing` slot, so a served module was drawn with a "pending
-		// removal" badge and no switch. A row that is not exactly fourteen parts
-		// keeps its switch and is never called pending removal.
-		const parsed = parseStatus(
-			[
-				"@@modules",
-				"M|integrity-box|.Integrity Box 📦|v54|MEOWna 💅|1|0|•• Pixel 11 | v54|0|0|1|0|1|0",
-			].join("\n"),
-		);
-		assert.equal(parsed.modules.length, 1);
-		assert.equal(parsed.modules[0].removing, false);
-		assert.equal(parsed.modules[0].served, true);
-		assert.equal(parsed.modules[0].disabled, false);
 	});
 });
 
@@ -250,7 +180,7 @@ describe("parseMonitor", () => {
 	test("drops metadata and stray remnants, keeps live rows and detail lines", () => {
 		const rows = parseMonitor(
 			[
-				"name=Ezzeldine Zygisk",
+				"name=OnyxZygisk",
 				"version=1.0",
 				"=leftover",
 				"\tmonitor: \t tracing",
@@ -294,7 +224,7 @@ describe("isValidModuleId", () => {
 
 describe("shellQuote", () => {
 	test("wraps the value in single quotes", () => {
-		assert.equal(shellQuote("/data/adb/ezzzygisk"), "'/data/adb/ezzzygisk'");
+		assert.equal(shellQuote("/data/adb/onyxzygisk"), "'/data/adb/onyxzygisk'");
 	});
 
 	test("escapes an embedded single quote", () => {

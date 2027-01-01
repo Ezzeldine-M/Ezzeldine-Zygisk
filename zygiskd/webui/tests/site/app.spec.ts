@@ -18,7 +18,7 @@ test.describe("status", () => {
 		// The app bar names the module, not the page: the navigation bar already
 		// marks which page is current.
 		await expect(
-			page.locator("header").getByRole("heading", { name: "Ezzeldine Zygisk" }),
+			page.locator("header").getByRole("heading", { name: "OnyxZygisk" }),
 		).toBeVisible();
 	});
 
@@ -48,7 +48,7 @@ test.describe("status", () => {
 
 	test("renders the work directory in a monospace face", async ({ page }) => {
 		await page.goto("/");
-		const cell = main(page).getByText("/data/adb/ezzzygisk", { exact: true });
+		const cell = main(page).getByText("/data/adb/onyxzygisk", { exact: true });
 		const family = await cell.evaluate(
 			(node) => getComputedStyle(node).fontFamily,
 		);
@@ -109,26 +109,19 @@ test.describe("modules", () => {
 		}
 	});
 
-	test("offers a per-module switch when the master switch is on", async ({
+	test("offers a hot-plug switch only where there is something to plug", async ({
 		page,
 	}) => {
 		await page.goto("/");
 		await gotoPage(page, "Modules");
 		await expect(
-			main(page).getByRole("switch", { name: "Load into new processes" }).first(),
+			main(page).getByRole("switch", {
+				name: "Apply the staged update now",
+			}),
 		).toBeVisible();
-	});
-
-	test("switching a module off reports what it does and does not touch", async ({
-		page,
-	}) => {
-		await page.goto("/");
-		await gotoPage(page, "Modules");
-		await main(page)
-			.getByRole("switch", { name: "Load into new processes" })
-			.first()
-			.click();
-		await expect(page.getByText(/stops loading into new processes/)).toBeVisible();
+		await expect(
+			main(page).getByRole("switch", { name: "Hot-plugged, unplug again" }),
+		).toBeVisible();
 	});
 
 	test("flags a staged update", async ({ page }) => {
@@ -141,10 +134,10 @@ test.describe("modules", () => {
 		await page.goto("/");
 		await gotoPage(page, "Modules");
 		await main(page)
-			.getByRole("button", { name: /Apply staged update/ })
+			.getByRole("switch", { name: "Apply the staged update now" })
 			.click();
 		await expect(
-			page.getByText("Applied. The device will reboot to finish loading it."),
+			page.getByText("Applied. The device will reboot to finish activation."),
 		).toBeVisible();
 	});
 });
@@ -183,7 +176,7 @@ test.describe("logs", () => {
 		await page.goto("/");
 		await gotoPage(page, "Logs");
 		await expect(main(page).getByTestId("log-panel")).toContainText(
-			"Welcome to Ezzeldine Zygisk",
+			"Welcome to OnyxZygisk",
 		);
 	});
 
@@ -197,7 +190,7 @@ test.describe("logs", () => {
 			.getByRole("searchbox", { name: "Filter" })
 			.fill("prop_shield");
 		await expect(panel).toContainText("prop_shield");
-		await expect(panel).not.toContainText("Welcome to Ezzeldine Zygisk");
+		await expect(panel).not.toContainText("Welcome to OnyxZygisk");
 	});
 
 	test("marks the error level by weight, never by hue", async ({ page }) => {
@@ -221,6 +214,31 @@ test.describe("settings", () => {
 		const dialog = page.getByRole("dialog");
 		await dialog.getByRole("button", { name: "Night (pure black)" }).click();
 		await expect(page.locator("html")).toHaveAttribute("data-theme", "amoled");
+	});
+
+	test("offers a language picker", async ({ page }) => {
+		await page.goto("/");
+		await gotoPage(page, "Settings");
+		await main(page)
+			.getByRole("button", { name: /^Language/ })
+			.click();
+		const dialog = page.getByRole("dialog");
+		await expect(
+			dialog.getByRole("button", { name: "Follow system" }),
+		).toBeVisible();
+		await expect(dialog.getByRole("button", { name: "日本語" })).toBeVisible();
+	});
+
+	test("offers the mount modes", async ({ page }) => {
+		await page.goto("/");
+		await gotoPage(page, "Settings");
+		await main(page)
+			.getByRole("button", { name: /^Mount mode/ })
+			.click();
+		const dialog = page.getByRole("dialog");
+		for (const mode of ["Revert only", "Namespace switch", "Global"]) {
+			await expect(dialog.getByRole("button", { name: mode })).toBeVisible();
+		}
 	});
 
 	test("exposes the hot-plug master switch", async ({ page }) => {
@@ -263,12 +281,12 @@ test.describe("settings", () => {
 			.toBeLessThan(before);
 	});
 
-	test("credits the module author", async ({ page }) => {
+	test("credits the module authors", async ({ page }) => {
 		await page.goto("/");
 		await gotoPage(page, "Settings");
-		await expect(main(page).getByText("Author")).toBeVisible();
+		await expect(main(page).getByText("Authors")).toBeVisible();
 		await expect(
-			main(page).getByText("Ezzeldine", { exact: true }),
+			main(page).getByText("Sai · Matsuzaka Yuki", { exact: true }),
 		).toBeVisible();
 	});
 

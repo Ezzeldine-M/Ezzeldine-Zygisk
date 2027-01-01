@@ -16,45 +16,26 @@ void Init(const char *path) {
 
 std::string GetTmpPath() { return TMP_PATH; }
 
-namespace {
-/// Socket paths to try, in order.
-///
-/// The neutral socket directory comes first because it keeps the module's name
-/// out of /proc/net/unix; the work directory is the fallback for a daemon that
-/// could not create it (or an install that predates it).
-std::vector<std::string> SocketPaths() {
-    std::vector<std::string> paths;
-    paths.reserve(2);
-    paths.emplace_back(std::string(kSocketDir) + kCPSocketName);
-    paths.emplace_back(GetTmpPath() + kCPSocketName);
-    return paths;
-}
-}  // namespace
-
 int Connect(uint8_t retry) {
+    int fd = socket(PF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     struct sockaddr_un addr{
         .sun_family = AF_UNIX,
         .sun_path = {0},
     };
+    auto socket_path = GetTmpPath() + kCPSocketName;
+    strcpy(addr.sun_path, socket_path.c_str());
     socklen_t socklen = sizeof(addr);
-    const auto paths = SocketPaths();
 
     while (retry--) {
-        for (const auto &socket_path : paths) {
-            int fd = socket(PF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-            if (fd == -1) return -1;
-            strcpy(addr.sun_path, socket_path.c_str());
-            if (connect(fd, reinterpret_cast<struct sockaddr *>(&addr), socklen) == 0) {
-                return fd;
-            }
-            close(fd);
-        }
+        int r = connect(fd, reinterpret_cast<struct sockaddr *>(&addr), socklen);
+        if (r == 0) return fd;
         if (retry) {
             LOGW("retrying to connect to zygiskd, sleep 1s");
             sleep(1);
         }
     }
 
+    close(fd);
     return -1;
 }
 
@@ -72,7 +53,7 @@ uint32_t GetProcessFlags(uid_t uid) {
     UniqueFd fd = Connect(1);
     if (fd == -1) {
         PLOGE("GetProcessFlags");
-        return PROCESS_FLAGS_UNAVAILABLE;
+        return 0;
     }
     socket_utils::write_u8(fd, (uint8_t) SocketAction::GetProcessFlags);
     socket_utils::write_u32(fd, uid);

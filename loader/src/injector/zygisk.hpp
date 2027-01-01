@@ -5,6 +5,19 @@
 
 #include <string>
 
+struct mount_info {
+    unsigned int id;
+    unsigned int parent;
+    dev_t device;
+    std::string root;
+    std::string target;
+    std::string vfs_options;
+    std::string type;
+    std::string source;
+    std::string fs_options;
+    std::string raw_info;
+};
+
 void hook_entry(void *start_addr, size_t block_size, bool custom_loaded);
 
 void hookJniNativeMethods(JNIEnv *env, const char *clz, JNINativeMethod *methods, int numMethods);
@@ -32,19 +45,6 @@ size_t sanitize_tracer_pid_in_buffer(char *buf, size_t nbytes);
 /// shortened) byte count the caller should report as read.
 size_t sanitize_maps_in_buffer(char *buf, size_t nbytes);
 
-/// Blank any `/proc/net/unix` line whose socket path names this module. procfs
-/// is not namespaced, so a mount namespace cannot hide the path; the socket
-/// itself keeps working because the kernel does not read its own listing.
-size_t sanitize_unix_sockets_in_buffer(char *buf, size_t nbytes);
-
-/// Blank root markers (`magisk`, `kernelsu`, `apatch`, ...) in a buffer that
-/// reads like a kernel version string or a kernel command line. Those are the
-/// artifacts a kernel-level root leaves behind that no namespace can remove.
-size_t sanitize_kernel_info_in_buffer(char *buf, size_t nbytes);
-
-/// Unmounts the module tree from the namespace this process is in. Called once
-/// per zygote, in the shared namespace, so nothing that inherits zygote can see
-/// the module mounts. Returns how many mounts were removed.
-int unmount_module_tree_in_current_namespace();
-
 void send_seccomp_event_if_needed();
+
+std::vector<mount_info> check_zygote_traces(uint32_t info_flags);

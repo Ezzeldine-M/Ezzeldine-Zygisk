@@ -118,52 +118,37 @@ DCL_HOOK_FUNC(ssize_t, read, int fd, void *buf, size_t count) {
         size_t n = static_cast<size_t>(ret);
         sanitize_tracer_pid_in_buffer(b, n);
         sanitize_maps_in_buffer(b, n);
-        sanitize_unix_sockets_in_buffer(b, n);
-        sanitize_kernel_info_in_buffer(b, n);
     }
     return ret;
 }
 
-// Hide the mounts from an app by switching it into the cached clean mount
-// namespace. Zygote is never unmounted, so every other process simply inherits
-// zygote's mounts and needs no work here.
-//
-// Three cases now, and they compose:
-// - Revert-only already took the module tree out of the namespace zygote shares
-//   (module.cpp), so a denylisted app inherits a table without it and the switch
-//   below only has to deal with the root solution's own mounts.
-// - A denylisted app gets the strict clean namespace: everything a stock device
-//   would not have at that point is gone. The modules are still injected into
-//   that process, so LSPosed and everything else keep working in it; the hiding
-//   is about what the process can see, not about what runs in it. The narrow
-//   namespace is only a fallback for when the strict one could not be cached.
-// - Everyone else, the root manager and root-granted apps included, switches
-//   back into the namespace captured before the revert-only unmount, so they
-//   keep their modules.
-//
-// The root manager and any app the user granted root are never switched, even
-// when the root solution's denylist names a package that shares their uid.
-// Losing the root solution's own mounts is exactly what makes the manager
-// report the device as unrooted.
+// Set up the app's private mount namespace according to the selected mount
+// mode (see module.hpp / zygiskd's ProcessFlags):
+//   • global        — every app keeps module mounts; do nothing here.
+//   • namespace swap — denylisted apps setns into the cached clean namespace;
+//                      trusted apps inherit the (never-unmounted) zygote.
+//   • revert only    — modules were unmounted from zygote already, so trusted
+//                      apps setns back into Root to regain them; denylisted
+//                      apps simply inherit the clean zygote (no setns).
 DCL_HOOK_FUNC(static int, unshare, int flags) {
-    if (g_ctx && (flags & CLONE_NEWNS) && !(g_ctx->flags & SERVER_FORK_AND_SPECIALIZE)) {
-        const bool exempt =
-            (g_ctx->info_flags & (PROCESS_IS_MANAGER | PROCESS_GRANTED_ROOT)) != 0;
-        if (exempt) {
-            // Revert-only: a trusted app gets its modules back by switching into
-            // the copy of the namespace that was cached before the unmount.
-            if (g_hook->zygote_unmounted) {
-                ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Root);
+    if (g_ctx && (flags & CLONE_NEWNS) && !(g_ctx->flags & SERVER_FORK_AND_SPECIALIZE) &&
+        !(g_ctx->info_flags & MOUNT_MODE_GLOBAL)) {
+        bool should_unmount = !(g_ctx->info_flags & (PROCESS_IS_MANAGER | PROCESS_GRANTED_ROOT)) &&
+                              g_ctx->flags & DO_REVERT_UNMOUNT;
+
+        if (g_ctx->info_flags & MOUNT_MODE_SETNS) {
+            // Zygote was never unmounted in this mode: only denylisted apps
+            // need switching, into the cached clean namespace.
+            if (should_unmount) {
+                ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
             }
         } else {
-            // The secondary trigger, for a path that unshares early. The
-            // primary one is the specialize path itself (module.cpp), which runs
-            // before zygote mounts anything for the app: switching here or there
-            // is safe, switching after those mounts is not, because setns
-            // replaces the table and the app's own data and storage mounts go
-            // with it. Scoped to the apps on the hiding list; every failure is
-            // logged inside and the process keeps the table it has.
-            ZygiskContext::hide_mounts_for_this_process();
+            // Revert-only: zygote had its module mounts stripped.
+            if (!should_unmount && g_hook->zygote_unmounted) {
+                ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Root);
+            }
+            // Denylisted apps rely on inheriting the clean zygote; no setns
+            // fallback (that is what makes this "revert only").
         }
     }
 

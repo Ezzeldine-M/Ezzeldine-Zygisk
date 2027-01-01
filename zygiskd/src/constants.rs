@@ -19,7 +19,7 @@ pub const MIN_KSU_VERSION: i32 = unwrap_ctx!(parse_i32(env!("MIN_KSU_VERSION")))
 pub const MAX_KSU_VERSION: i32 = unwrap_ctx!(parse_i32(env!("MAX_KSU_VERSION")));
 /// The minimum compatible version of Magisk.
 pub const MIN_MAGISK_VERSION: i32 = unwrap_ctx!(parse_i32(env!("MIN_MAGISK_VERSION")));
-/// The version of the EzzZygisk daemon itself.
+/// The version of the OnyxZygisk daemon itself.
 pub const ZKSU_VERSION: &str = env!("ZKSU_VERSION");
 
 // --- Configuration Constants ---
@@ -46,21 +46,6 @@ pub const PATH_MODULES_UPDATE_DIR: &str = "/data/adb/modules_update";
 pub const PATH_APATCH_UPDATE_FLAG: &str = "/data/adb/ap/update";
 /// The name of the FN (Functional Node) directory inside the daemon work directory.
 pub const PATH_FN_DIR: &str = "fn";
-
-/// Where the runtime keeps its unix sockets.
-///
-/// Deliberately not inside the work directory: `/proc/net/unix` lists the path
-/// of every filesystem socket to any process that can read it, procfs is not
-/// namespaced, and the clean namespace cannot hide a path in it. A socket at
-/// `<workdir>/cp64.sock` therefore names this module to a detector that looks
-/// for it. `zygisk-init.sh` creates this directory with the same owner and
-/// label as the work directory; when it is missing, every socket falls back to
-/// the work directory so an older install keeps working.
-///
-/// Must match `kSocketDir` in loader/src/include/daemon.hpp and the directory
-/// named in module/src/zygisk-init.sh.
-pub const PATH_SOCKET_DIR: &str = "/data/adb/.bridge";
-
 /// Magisk module root. FN packages may be installed directly as ordinary
 /// Magisk modules; those directories are discovered by their `fn.prop` file.
 pub const PATH_MAGISK_MODULES_DIR: &str = "/data/adb/modules";
@@ -107,11 +92,15 @@ bitflags! {
     pub struct ProcessFlags: u32 {
         /// The process has been granted root privileges.
         const PROCESS_GRANTED_ROOT = 1 << 0;
-        /// The process is on the root manager's own per-app hiding list
-        /// (Magisk denylist, KernelSU umount-modules, APatch exclude): the
-        /// loader hides the mounts and switches it into the strict clean mount
-        /// namespace, and still injects the modules.
+        /// The process is on the denylist and module mounts should be hidden.
         const PROCESS_ON_DENYLIST = 1 << 1;
+        /// Mount mode "namespace switch": hide by setns-ing denylisted apps into
+        /// the cached clean namespace instead of unmounting from zygote. Neither
+        /// this nor MOUNT_MODE_GLOBAL set = "revert only" (unmount from zygote).
+        const MOUNT_MODE_SETNS = 1 << 2;
+        /// Mount mode "global": mount modules into every app, never unmount for
+        /// the denylist. Only su/root visibility is hidden.
+        const MOUNT_MODE_GLOBAL = 1 << 3;
         /// The process is the root manager application itself.
         const PROCESS_IS_MANAGER = 1 << 27;
         /// The active root solution is APatch.

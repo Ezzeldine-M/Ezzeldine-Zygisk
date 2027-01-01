@@ -9,7 +9,6 @@
 
 #include <cstdlib>
 #include <csignal>
-#include <cstring>
 #include <sstream>
 
 #include "daemon.hpp"
@@ -82,101 +81,44 @@ AppMonitor::AppMonitor()
     : event_loop_(),
       socket_handler_(*this),
       ptrace_handler_(*this),
-      zygote64_(*this, true),
-      zygote32_(*this, false),
-      managers_{&zygote64_, &zygote32_},
+      zygote_(*this),
       tracing_state_(TRACING) {
-    // Serve every ABI whose tracer was installed for this device, and only
-    // those. The installer decides: an arm64 install ships the 64-bit tracer
-    // alone, so ./bin/zygisk-ptrace32 is missing, this check disables abi 32,
-    // and zygote_secondary is never handed over, frozen or injected at all.
-    // A device that carries both tracers still gets one monitor for both,
-    // because only one process can trace init.
-    for (auto *manager : managers_) {
-        const bool present = access(manager->tracer_path(), X_OK) == 0;
-        manager->set_enabled(present);
-        LOGI("abi %s: tracer %s %s", manager->abi_name_, manager->tracer_path(),
-             present ? "present" : "absent (this install does not carry that abi)");
-    }
 }
 
-ZygoteAbiManager *AppMonitor::manager_for_program(std::string_view program) {
-    for (auto *manager : managers_) {
-        if (manager->enabled() && program == manager->program_path_) return manager;
-    }
-    return nullptr;
-}
-
-ZygoteAbiManager *AppMonitor::manager_for_daemon(pid_t pid) {
-    if (pid <= 0) return nullptr;
-    for (auto *manager : managers_) {
-        if (manager->enabled() && manager->get_status().daemon_pid == pid) return manager;
-    }
-    return nullptr;
-}
-
-ZygoteAbiManager *AppMonitor::sole_supported_manager() {
-    ZygoteAbiManager *found = nullptr;
-    for (auto *manager : managers_) {
-        if (!manager->enabled() || !manager->get_status().supported) continue;
-        if (found != nullptr) return nullptr;
-        found = manager;
-    }
-    return found;
-}
-
-int AppMonitor::enabled_manager_count() const {
-    int count = 0;
-    for (auto *manager : managers_) {
-        if (manager->enabled()) count++;
-    }
-    return count;
-}
+ZygoteAbiManager &AppMonitor::get_abi_manager() { return zygote_; }
 
 TracingState AppMonitor::get_tracing_state() const { return tracing_state_; }
 
 void AppMonitor::set_tracing_state(TracingState state) { tracing_state_ = state; }
 
-void AppMonitor::write_abi_status_section(std::string &status_text, ZygoteAbiManager &manager) {
-    if (!manager.enabled()) return;
-    const Status &daemon_status = manager.get_status();
-    // Nothing to say about an ABI whose zygote has not appeared yet: that is
-    // "not available" on this device, not a failure. It appears the moment the
-    // zygote forks, because that is when the daemon is created.
-    if (!daemon_status.supported) return;
-    auto abi_name = manager.abi_name_;
-    status_text += "\tzygote";
-    status_text += abi_name;
-    status_text += ":";
-    if (manager.gave_up())
-        status_text += "\tnot injected (gave up this boot)";
-    else if (tracing_state_ != TRACING)
-        status_text += "\tunknown";
-    else if (daemon_status.zygote_injected)
-        status_text += "\tinjected";
-    else
-        status_text += "\tnot injected";
-    status_text += "\n\tdaemon";
-    status_text += abi_name;
-    status_text += ":";
-    if (manager.gave_up()) {
-        status_text += "\tstopped (";
-        status_text += daemon_status.daemon_error_info.empty()
-                           ? std::string("gave up after repeated failed injections")
-                           : daemon_status.daemon_error_info;
-        status_text += ")";
-    } else if (daemon_status.daemon_running) {
-        status_text += "\trunning";
-        if (!daemon_status.daemon_info.empty()) {
-            status_text += "\n";
-            status_text += daemon_status.daemon_info;
-        }
-    } else {
-        status_text += "\tcrashed";
-        if (!daemon_status.daemon_error_info.empty()) {
-            status_text += "(";
-            status_text += daemon_status.daemon_error_info;
-            status_text += ")";
+void AppMonitor::write_abi_status_section(std::string &status_text, const Status &daemon_status) {
+    auto abi_name = this->zygote_.abi_name_;
+    if (daemon_status.supported) {
+        status_text += "\tzygote";
+        status_text += abi_name;
+        status_text += ":";
+        if (tracing_state_ != TRACING)
+            status_text += "\tunknown";
+        else if (daemon_status.zygote_injected)
+            status_text += "\tinjected";
+        else
+            status_text += "\tnot injected";
+        status_text += "\n\tdaemon";
+        status_text += abi_name;
+        status_text += ":";
+        if (daemon_status.daemon_running) {
+            status_text += "\trunning";
+            if (!daemon_status.daemon_info.empty()) {
+                status_text += "\n";
+                status_text += daemon_status.daemon_info;
+            }
+        } else {
+            status_text += "\tcrashed";
+            if (!daemon_status.daemon_error_info.empty()) {
+                status_text += "(";
+                status_text += daemon_status.daemon_error_info;
+                status_text += ")";
+            }
         }
     }
 }
@@ -214,7 +156,7 @@ void AppMonitor::update_status() {
     ss << pre_section_ << "\n" << status_text << "\n\n";
 
     std::string abi_section;
-    for (auto *manager : managers_) write_abi_status_section(abi_section, *manager);
+    write_abi_status_section(abi_section, zygote_.get_status());
 
     ss << abi_section << "\n\n";
 
@@ -243,7 +185,7 @@ bool AppMonitor::prepare_environment() {
     return true;
 }
 
-void AppMonitor::run(bool late_load) {
+void AppMonitor::run() {
     if (!socket_handler_.Init()) {
         request_exit();
         return;
@@ -252,23 +194,10 @@ void AppMonitor::run(bool late_load) {
         request_exit();
         return;
     }
-    // Only a late-loaded root needs this: it appears after zygote has already
-    // started, so there is a zygote that would never be injected unless it is
-    // respawned. On the normal path this must NOT run. A monitor that kills the
-    // zygote every time it starts turns every restart of the monitor into an
-    // Android restart, and a monitor started more than once per boot then kills
-    // zygote forever: the device never finishes booting.
-    //
     // Must run after ptrace_handler_.Init() has seized init with
     // PTRACE_O_TRACEFORK, so a kill here is guaranteed to be observed as a
     // fresh fork+exec once init respawns zygote.
-    if (late_load) {
-        for (auto *manager : managers_) {
-            if (manager->enabled()) kill_stale_zygote_if_running(manager->program_path_);
-        }
-    } else {
-        LOGI("normal start: not touching a running zygote (that is the late-load path)");
-    }
+    kill_stale_zygote_if_running(zygote_.program_path_);
     if (!event_loop_.Init()) {
         request_exit();
         return;
@@ -328,25 +257,11 @@ bool AppMonitor::SocketHandler::Init() {
         PLOGE("socket create");
         return false;
     }
-    // Both ABI daemons report to this one socket, so every datagram has to
-    // carry the pid of the process that sent it: that is how a message is
-    // attributed to the 64-bit or the 32-bit zygote.
-    int passcred = 1;
-    if (setsockopt(sock_fd_, SOL_SOCKET, SO_PASSCRED, &passcred, sizeof(passcred)) == -1) {
-        PLOGE("setsockopt SO_PASSCRED");
-    }
     struct sockaddr_un addr{
         .sun_family = AF_UNIX,
         .sun_path = {0},
     };
-    // Prefer the neutral socket directory: /proc/net/unix shows the path of
-    // every filesystem socket, so a socket inside the work directory names this
-    // module to anything that can read it. The work directory is the fallback
-    // for an install where the startup script could not create the directory.
-    const std::string socket_dir =
-        access(kSocketDir, X_OK) == 0 ? std::string(kSocketDir) : zygiskd::GetTmpPath();
-    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/%s", socket_dir.c_str(),
-             AppMonitor::SOCKET_NAME);
+    sprintf(addr.sun_path, "%s/%s", zygiskd::GetTmpPath().c_str(), AppMonitor::SOCKET_NAME);
     socklen_t socklen = sizeof(sa_family_t) + strlen(addr.sun_path);
     if (bind(sock_fd_, (struct sockaddr *) &addr, socklen) == -1) {
         PLOGE("bind socket");
@@ -357,33 +272,11 @@ bool AppMonitor::SocketHandler::Init() {
     return true;
 }
 
-ssize_t AppMonitor::SocketHandler::recv_msg(void *buf, size_t len, int flags, struct ucred *cred) {
-    *cred = {};
-    struct iovec iov{};
-    iov.iov_base = buf;
-    iov.iov_len = len;
-    char control[CMSG_SPACE(sizeof(struct ucred))] = {};
-    struct msghdr msg{};
-    msg.msg_iov = &iov;
-    msg.msg_iovlen = 1;
-    msg.msg_control = control;
-    msg.msg_controllen = sizeof(control);
-    const ssize_t n = recvmsg(sock_fd_, &msg, flags);
-    if (n < 0) return n;
-    for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c != nullptr; c = CMSG_NXTHDR(&msg, c)) {
-        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_CREDENTIALS) {
-            memcpy(cred, CMSG_DATA(c), sizeof(*cred));
-        }
-    }
-    return n;
-}
-
 void AppMonitor::SocketHandler::HandleEvent([[maybe_unused]] EventLoop &loop, uint32_t) {
     for (;;) {
         buf_.resize(sizeof(MsgHead));
-        struct ucred cred{};
         MsgHead &msg_header = *reinterpret_cast<MsgHead *>(buf_.data());
-        ssize_t nread = recv_msg(&msg_header, sizeof(MsgHead), MSG_PEEK | MSG_TRUNC, &cred);
+        ssize_t nread = recv(sock_fd_, &msg_header, sizeof(MsgHead), MSG_PEEK | MSG_TRUNC);
         if (nread == -1) {
             if (errno == EAGAIN) break;
             PLOGE("SocketHandler: recv(peek)");
@@ -395,7 +288,7 @@ void AppMonitor::SocketHandler::HandleEvent([[maybe_unused]] EventLoop &loop, ui
             if (static_cast<size_t>(nread) < sizeof(MsgHead)) {
                 LOGE("SocketHandler: received incomplete header for cmd %d, size %zd",
                      msg_header.cmd, nread);
-                recv_msg(buf_.data(), buf_.size(), 0, &cred);
+                recv(sock_fd_, buf_.data(), buf_.size(), 0);
                 continue;
             }
             real_size = sizeof(MsgHead) + msg_header.length;
@@ -403,14 +296,14 @@ void AppMonitor::SocketHandler::HandleEvent([[maybe_unused]] EventLoop &loop, ui
             if (static_cast<size_t>(nread) != sizeof(Command)) {
                 LOGE("SocketHandler: received invalid size for cmd %d, size %zd", msg_header.cmd,
                      nread);
-                recv_msg(buf_.data(), buf_.size(), 0, &cred);
+                recv(sock_fd_, buf_.data(), buf_.size(), 0);
                 continue;
             }
             real_size = sizeof(Command);
         }
         buf_.resize(real_size);
         MsgHead &full_msg = *reinterpret_cast<MsgHead *>(buf_.data());
-        nread = recv_msg(&full_msg, real_size, 0, &cred);
+        nread = recv(sock_fd_, &full_msg, real_size, 0);
         if (nread == -1) {
             PLOGE("recv(read)");
             continue;
@@ -418,15 +311,6 @@ void AppMonitor::SocketHandler::HandleEvent([[maybe_unused]] EventLoop &loop, ui
         if (nread != real_size) {
             LOGE("SocketHandler: expected %zd bytes, but received %zd", real_size, nread);
             continue;
-        }
-
-        // Which zygote is this message about? The daemon that sent it knows:
-        // match its pid against the daemon this monitor forked for each ABI.
-        // When the kernel did not attach credentials, fall back to the only
-        // ABI that is actually running, which is what a single-ABI device has.
-        ZygoteAbiManager *manager = monitor_.manager_for_daemon(cred.pid);
-        if (manager == nullptr) {
-            manager = monitor_.sole_supported_manager();
         }
 
         switch (full_msg.cmd) {
@@ -440,29 +324,16 @@ void AppMonitor::SocketHandler::HandleEvent([[maybe_unused]] EventLoop &loop, ui
             monitor_.request_exit();
             break;
         case ZYGOTE_INJECTED:
-            if (manager == nullptr) {
-                LOGW("ZYGOTE_INJECTED from unknown pid %d; no abi to record it on",
-                     static_cast<int>(cred.pid));
-                break;
-            }
-            manager->notify_injected();
+            monitor_.get_abi_manager().notify_injected();
             monitor_.update_status();
             break;
         case DAEMON_SET_INFO:
-            if (manager == nullptr) {
-                LOGW("DAEMON_SET_INFO from unknown pid %d; dropped", static_cast<int>(cred.pid));
-                break;
-            }
-            manager->set_daemon_info({full_msg.data, (size_t) full_msg.length});
+            monitor_.get_abi_manager().set_daemon_info({full_msg.data, (size_t) full_msg.length});
             monitor_.update_status();
             break;
         case DAEMON_SET_ERROR_INFO:
-            if (manager == nullptr) {
-                LOGW("DAEMON_SET_ERROR_INFO from unknown pid %d; dropped",
-                     static_cast<int>(cred.pid));
-                break;
-            }
-            manager->set_daemon_crashed({full_msg.data, (size_t) full_msg.length});
+            monitor_.get_abi_manager().set_daemon_crashed(
+                {full_msg.data, (size_t) full_msg.length});
             monitor_.update_status();
             break;
         case SYSTEM_SERVER_STARTED:
@@ -498,9 +369,6 @@ bool AppMonitor::SigChldHandler::Init() {
         signal_fd_ = -1;
         return false;
     }
-    // A marker in the log for how far startup got. Without it, "the phone hangs
-    // at the logo" and "the monitor never started" read the same from the log.
-    LOGI("tracing init: PTRACE_SEIZE(1) ok, watching for zygote forks");
     return true;
 }
 
@@ -588,10 +456,8 @@ void AppMonitor::SigChldHandler::handleChildEvent(int pid, int &status) {
 
     // Role 2: Helper Daemons
     // Check if this is one of our own zygiskd daemon instances exiting.
-    for (auto *manager : monitor_.managers_) {
-        if (manager->enabled() && manager->handle_daemon_exit_if_match(pid, status)) {
-            return;
-        }
+    if (monitor_.get_abi_manager().handle_daemon_exit_if_match(pid, status)) {
+        return;
     }
 
     // Role 3 & 4: Transitioning Candidates and New Discoveries
@@ -768,36 +634,13 @@ bool AppMonitor::SigChldHandler::handleExecEvent(int pid, int &status) {
             break;
         }
 
-        ZygoteAbiManager *manager = monitor_.manager_for_program(program);
-        if (manager == nullptr) {
-            break;  // Not one of the zygotes this install serves.
+        if (program != monitor_.get_abi_manager().program_path_) {
+            break;  // Irrelevant program, exit block and return false.
         }
 
-        // One hand-off per zygote generation: a pid that already went through
-        // this is the same process exec'ing again, and handing it over twice
-        // would stop it twice and inject twice.
-        if (pid == manager->last_target_pid()) {
-            LOGW("zygote pid %d (abi %s) already handed over; not doing it twice", pid,
-                 manager->abi_name_);
-            break;
-        }
-        manager->set_last_target_pid(pid);
-
-        // stderr, not stdout: unbuffered, so the log file shows these in the
-        // order they happened instead of in per-process blocks at exit.
-        fprintf(stderr, "[monitor] abi %s: %s (pid %d) -> hand-off\n", manager->abi_name_,
-                program.c_str(), pid);
-
-        const char *tracer = manager->check_and_prepare_injection();
+        const char *tracer = monitor_.get_abi_manager().check_and_prepare_injection();
         if (tracer == nullptr) {
-            fprintf(stderr, "[monitor] abi %s: no injector for pid %d; leaving it running\n",
-                    manager->abi_name_, pid);
-            LOGE("failed to prepare injector for target %d (abi %s)", pid, manager->abi_name_);
-            // On a single-ABI install this is the old behaviour: stop tracing so
-            // a failing injection cannot keep the device in a boot loop. With
-            // both ABIs served, only that one is given up (see
-            // ZygoteAbiManager::is_in_crash_loop) and the other keeps working.
-            if (monitor_.enabled_manager_count() <= 1) monitor_.request_stop("zygote crashed");
+            LOGE("failed to prepare injector for target %d", pid);
             break;
         }
 

@@ -148,13 +148,18 @@ enum : uint32_t {
     PROCESS_GRANTED_ROOT = zygisk::StateFlag::PROCESS_GRANTED_ROOT,
     PROCESS_ON_DENYLIST = zygisk::StateFlag::PROCESS_ON_DENYLIST,
 
+    // Mount mode, chosen by the user (WebUI). Kept in sync with the daemon's
+    // ProcessFlags (zygiskd/src/constants.rs). Neither bit = "revert only".
+    MOUNT_MODE_SETNS = (1u << 2),
+    MOUNT_MODE_GLOBAL = (1u << 3),
+
     PROCESS_IS_MANAGER = (1u << 27),
     PROCESS_ROOT_IS_APATCH = (1u << 28),
     PROCESS_ROOT_IS_KSU = (1u << 29),
     PROCESS_ROOT_IS_MAGISK = (1u << 30),
 
-    PRIVATE_MASK = (PROCESS_IS_MANAGER | PROCESS_ROOT_IS_APATCH | PROCESS_ROOT_IS_KSU |
-                    PROCESS_ROOT_IS_MAGISK),
+    PRIVATE_MASK = (MOUNT_MODE_SETNS | MOUNT_MODE_GLOBAL | PROCESS_IS_MANAGER |
+                    PROCESS_ROOT_IS_APATCH | PROCESS_ROOT_IS_KSU | PROCESS_ROOT_IS_MAGISK),
     UNMOUNT_MASK = PROCESS_ON_DENYLIST
 };
 
@@ -246,20 +251,8 @@ enum : uint32_t {
     APP_FORK_AND_SPECIALIZE = (1u << 1),
     APP_SPECIALIZE = (1u << 2),
     SERVER_FORK_AND_SPECIALIZE = (1u << 3),
-    /// This process must not see the module mounts: the loader switches it
-    /// into the cached clean mount namespace on its own unshare(CLONE_NEWNS).
-    HIDE_MOUNTS = (1u << 4),
+    DO_REVERT_UNMOUNT = (1u << 4),
     SKIP_CLOSE_LOG_PIPE = (1u << 5),
-    /// This process is on the root manager's per-app hiding list, so it gets
-    /// the strict clean namespace: the module tree and the root solution's own
-    /// mounts both go. The modules are still injected: the hiding is about what
-    /// the process can see, not about what runs in it.
-    STRICT_CLEAN = (1u << 7),
-    /// This process has already been switched into a clean mount namespace, or
-    /// the attempt has been made and failed. Either way the switch is not tried
-    /// again: a failed switch is logged once and the process keeps running with
-    /// the table it has.
-    MOUNTS_HIDDEN = (1u << 8),
 };
 
 #define DCL_PRE_POST(name)                                                                         \
@@ -324,18 +317,6 @@ struct ZygiskContext {
     bool plt_hook_commit();
 
     static bool update_mount_namespace(zygiskd::MountNamespace namespace_type);
-
-    /// Switch this process into a mount namespace without the module mounts.
-    ///
-    /// Called from the specialize path itself, which runs before zygote mounts
-    /// anything for the app, and from the unshare hook for a path that unshares
-    /// early. It is deliberately never called after those mounts: setns replaces
-    /// the whole table, so a switch at the uid change would take the app's own
-    /// data and storage mounts with it and the app would start without them.
-    /// Best effort by design: every failure is logged and the process continues
-    /// with the namespace it already has. An app that still sees a mount is a
-    /// worse outcome than an app that will not start.
-    static void hide_mounts_for_this_process();
 };
 
 #undef DCL_PRE_POST
@@ -351,18 +332,12 @@ struct HookContext {
     bool should_spoof_maps = false;
     bool should_unmap = false;
     bool skip_hooking_unloader = false;
-    /// Set once the revert-only step has been evaluated for this zygote, so a
-    /// missing Root namespace is not retried on every app fork.
-    bool zygote_unmount_checked = false;
-    /// Set once the module tree has been unmounted from the namespace zygote
-    /// shares with init (revert-only). Trusted apps then setns back into the
-    /// cached Root namespace to get their modules; a denylisted app inherits
-    /// the clean table and needs no switch at all.
     bool zygote_unmounted = false;
     jint MODIFIER_NATIVE = 0;
     jmethodID member_getModifiers = nullptr;
     std::vector<lsplt::MapInfo> cached_map_infos = {};
     std::vector<std::tuple<dev_t, ino_t, const char *, void **>> plt_backup;
+    std::vector<mount_info> zygote_traces;
 
     HookContext(void *start_addr, size_t block_size);
 

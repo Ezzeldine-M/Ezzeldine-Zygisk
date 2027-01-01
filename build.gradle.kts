@@ -10,17 +10,15 @@ fun String.execute(currentWorkingDir: File = file("./")): String =
         commandLine = split("\\s".toRegex())
     }.standardOutput.asText.get().trim()
 
+val gitCommitCount = "git rev-list HEAD --count".execute().toInt()
 val gitCommitHash = "git rev-parse --verify --short HEAD".execute()
 
 val moduleId by extra("ezzzygisk")
 val moduleName by extra("Ezzeldine Zygisk")
-// The Magisk app compares versionCode and never the version string, so the code
-// is derived from the version name: MAJOR*10000 + MINOR*100 + PATCH.
-// 1.0 = 10000, 1.0.1 = 10001, 1.1 = 10100. The release workflow passes both
-// values from its version input; the defaults are what a plain local build
-// produces, and they match the version the released module ships with.
-val verName by extra(providers.gradleProperty("verName").getOrElse("1.0"))
-val verCode by extra(providers.gradleProperty("verCode").map { it.toInt() }.getOrElse(10000))
+// Keep release archives distinguishable from earlier hot-plug builds so
+// root-manager/WebView caches cannot accidentally reuse an older binary.
+val verName by extra("v1.09")
+val verCode by extra(gitCommitCount + 3)
 val commitHash by extra(gitCommitHash)
 val minAPatchVersion by extra(10762)
 val minKsuVersion by extra(10940)

@@ -53,7 +53,7 @@ const APPEARANCE_OPTIONS = ["auto", "light", "dark", "amoled"] as const;
 
 /** Long enough to prove status values wrap instead of clipping. */
 const LONG_VALUE =
-	"/data/adb/modules/ezzzygisk/webroot/assets/index-4f2a9c1e9b7d.js";
+	"/data/adb/modules/onyxzygisk/webroot/assets/index-4f2a9c1e9b7d.js";
 
 export interface GalleryViewProps {
 	/** The concrete theme currently applied to the document. */
@@ -199,7 +199,7 @@ export function GalleryView({
 				<Card className="flex flex-wrap gap-2">
 					<Button
 						variant="secondary"
-						onClick={() => snackbar.show("Zygisk host applied.")}
+						onClick={() => snackbar.show("Hot-plug applied.")}
 					>
 						Show snackbar
 					</Button>

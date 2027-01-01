@@ -54,8 +54,8 @@ android {
     }
 
     defaultConfig {
-        // 64-bit only. The module ships no 32-bit runtime, so building one would
-        // only put libraries in the zip that nothing loads.
+        // 64-bit only: the 32-bit tracer path is gone, so no 32-bit library is
+        // built or shipped.
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }

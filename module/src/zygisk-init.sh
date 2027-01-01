@@ -1,29 +1,10 @@
 #!/system/bin/sh
 # ==============================================================================
-# EzzZygisk · Shared runtime bootstrap
+# OnyxZygisk · Shared runtime bootstrap
 #
-# Sourced by post-fs-data.sh (normal start), by service.sh (late-start
-# recovery) and by late-load.sh (KernelSU LKM late-load).
+# Sourced by both normal post-fs-data startup and KernelSU LKM late-load.
 # The caller must define MODDIR before entering this file.
-#
-# Everything here is idempotent and safe to enter twice in one boot: when a
-# monitor is already alive the function returns without touching the live
-# session, because deleting its sockets or re-copying its libraries underneath
-# it would break a working runtime.
 # ==============================================================================
-
-EZZ_DIR=${EZZ_DIR:-@WORK_DIRECTORY@}
-EZZ_LOG=${EZZ_LOG:-$EZZ_DIR/ezzzygisk.log}
-EZZ_TAG=${EZZ_TAG:-EzzZygisk}
-EZZ_STAGE=${EZZ_STAGE:-init}
-
-mkdir -p "$EZZ_DIR" 2>/dev/null
-# Reuse the caller's logger when it already defined one.
-type ezz_log >/dev/null 2>&1 || ezz_log() {
-  _line="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null) [$EZZ_STAGE] $*"
-  log -p i -t "$EZZ_TAG" "$*" 2>/dev/null
-  printf '%s\n' "$_line" >> "$EZZ_LOG" 2>/dev/null
-}
 
 create_sys_perm() {
   mkdir -p "$1"
@@ -33,52 +14,10 @@ create_sys_perm() {
 
 TMP_PATH=@WORK_DIRECTORY@
 
-# ── Monitor detection ─────────────────────────────────────────────────────────
-# True while the pid exists and has not become a zombie: a child that exited
-# but was never reaped still answers `kill -0`.
-ezz_pid_alive() {
-  _state=$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f1)
-  [ -n "$_state" ] && [ "$_state" != "Z" ]
-}
-
-# Prints the pid of a live monitor, or nothing. The recorded pid is checked
-# first; the /proc scan then catches a monitor started by an earlier boot stage
-# or by hand, and does not depend on `pidof` being present (it is missing from
-# some minimal recoveries) or on the 15-character comm name being untruncated.
-ezz_monitor_pid() {
-  _pid=$(cat "$TMP_PATH/monitor.pid" 2>/dev/null)
-  case "$_pid" in ''|*[!0-9]*) _pid="" ;; esac
-  if [ -n "$_pid" ] && ezz_pid_alive "$_pid"; then
-    echo "$_pid"
-    return 0
-  fi
-  for _d in /proc/[0-9]*; do
-    [ -r "$_d/cmdline" ] || continue
-    # argv[0] only: a longer command line that merely mentions the binary name
-    # (a shell running a script, an editor) must not count as a monitor.
-    _argv0=$(tr '\0' '\n' < "$_d/cmdline" 2>/dev/null | head -n 1)
-    case "$_argv0" in
-      */zygisk-ptrace64|*/zygisk-ptrace32|zygisk-ptrace64|zygisk-ptrace32)
-        _pid=${_d#/proc/}
-        if ezz_pid_alive "$_pid"; then
-          echo "$_pid"
-          return 0
-        fi
-        ;;
-    esac
-  done
-  return 1
-}
-
-if _running=$(ezz_monitor_pid); then
-  ezz_log "monitor already running (pid $_running); leaving the live session untouched"
-  return 0
-fi
-
 # ── Workspace ─────────────────────────────────────────────────────────────────
-# The work directory holds persistent user preferences (hot-plug flags) and the
-# log. Preserve it across reboots and remove only stale IPC endpoints from the
-# previous session.
+# Runtime sockets share this directory with persistent user preferences such
+# as hot-plug flags and mount mode. Preserve the directory across reboots and
+# remove only stale IPC endpoints from the previous session.
 #
 # hotplug_restart_guard is deliberately NOT deleted here: it is the hot-plug
 # circuit breaker's crash evidence. If the previous session ended while a
@@ -86,21 +25,23 @@ fi
 # (see resolve_stale_restart_guard). Deleting the file here would destroy
 # that evidence and let a system_server-crashing module loop every boot.
 create_sys_perm "$TMP_PATH"
-# The runtime's sockets live outside the work directory. /proc/net/unix shows
-# the path of every filesystem socket to any process that can read it, and
-# procfs is not namespaced, so a socket named after this module's directory
-# would name it in a place the clean mount namespace cannot reach. The directory
-# below is neutral on purpose and carries the same owner and label as the work
-# directory, so zygote can reach it; the runtime falls back to the work
-# directory when it is missing.
-#
-# Must match kSocketDir in loader/src/include/daemon.hpp and PATH_SOCKET_DIR in
-# zygiskd/src/constants.rs.
-EZZ_SOCKET_DIR=/data/adb/.bridge
-create_sys_perm "$EZZ_SOCKET_DIR"
 rm -f "$TMP_PATH"/*.sock "$TMP_PATH/init_monitor" \
-  "$EZZ_SOCKET_DIR"/*.sock "$EZZ_SOCKET_DIR/init_monitor" \
   "$TMP_PATH"/hotplug_activated/*.applying
+
+# ── Log file ─────────────────────────────────────────────────────────────────
+# The one record a person can read from the WebUI: everything this bootstrap,
+# the service stage and the monitor print land here, next to logcat. The tab
+# reads this file first and only falls back to logcat, because a WebView shell
+# cannot rely on logcat being readable in every root-manager context.
+LOG_FILE="$TMP_PATH/ezzzygisk.log"
+if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 262144 ]; then
+  mv -f "$LOG_FILE" "$LOG_FILE.1"
+fi
+zzlog() {
+  _l="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null) [$$] $*"
+  printf '%s\n' "$_l" >> "$LOG_FILE" 2>/dev/null
+  log -p i -t "zygisk-sh" "$*" 2>/dev/null
+}
 
 # ── Runtime libraries ─────────────────────────────────────────────────────────
 if [ -f "$MODDIR/lib64/libzygisk.so" ]; then
@@ -115,93 +56,16 @@ if [ -f "$MODDIR/lib/libzygisk.so" ]; then
   chcon u:object_r:system_file:s0 "$TMP_PATH/lib/libzygisk.so"
 fi
 
+zzlog "boot: runtime bootstrap starting (api $(getprop ro.build.version.sdk 2>/dev/null), module $MODDIR)"
+
 [ "$DEBUG" = true ] && export RUST_BACKTRACE=1
 
 # ── Zygote monitor ────────────────────────────────────────────────────────────
-ezz_start_monitor() {
-  if _running=$(ezz_monitor_pid); then
-    ezz_log "monitor already running (pid $_running); not starting a second one"
-    return 0
-  fi
-
-  _mon=""
-  if [ -f "$MODDIR/bin/zygisk-ptrace64" ]; then
-    _mon="$MODDIR/bin/zygisk-ptrace64"
-  elif [ -f "$MODDIR/bin/zygisk-ptrace32" ]; then
-    _mon="$MODDIR/bin/zygisk-ptrace32"
-  fi
-  if [ -z "$_mon" ]; then
-    ezz_log "FATAL: no monitor binary under $MODDIR/bin (expected zygisk-ptrace64 on arm64)"
-    ezz_log "bin/ contains: $(ls -1 "$MODDIR/bin" 2>&1 | tr '\n' ' ')"
-    return 1
-  fi
-  if [ ! -x "$_mon" ]; then
-    ezz_log "monitor $_mon was not executable; restoring mode 0755"
-    chmod 0755 "$_mon" 2>/dev/null
-  fi
-
-  # ── Start budget ────────────────────────────────────────────────────────────
-  # One monitor per boot is the design; two is the ceiling, for the case where
-  # the first died before it could do anything. Anything beyond that is a
-  # runtime restarting itself, and a monitor that restarts in a loop is a device
-  # that never boots: each start re-seizes init and can respawn zygote, so the
-  # loop feeds itself. Refusing here breaks the cycle and leaves the phone
-  # booted without the runtime, which is the failure the user can recover from.
-  _boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
-  _starts_file="$TMP_PATH/monitor_starts"
-  _starts_boot="$TMP_PATH/monitor_starts_boot"
-  if [ -n "$_boot_id" ] && [ "$(cat "$_starts_boot" 2>/dev/null)" != "$_boot_id" ]; then
-    echo "$_boot_id" > "$_starts_boot" 2>/dev/null
-    echo 0 > "$_starts_file" 2>/dev/null
-  fi
-  _starts=$(cat "$_starts_file" 2>/dev/null)
-  case "$_starts" in ''|*[!0-9]*) _starts=0 ;; esac
-  if [ "$_starts" -ge 2 ]; then
-    ezz_log "REFUSING to start the monitor: it has already started $_starts times this boot (boot_id $_boot_id). A monitor that keeps starting can keep respawning zygote, which is a boot loop. Staying out of the way; reboot to try again."
-    return 1
-  fi
-  _starts=$((_starts + 1))
-  echo "$_starts" > "$_starts_file" 2>/dev/null
-
-  # Which ABIs this install carries. An arm64 install ships the 64-bit runtime
-  # only, because handing zygote_secondary to the 32-bit tracer crashed it and
-  # kept the device on the logo. With 32=no the monitor disables that ABI at
-  # startup and leaves the 32-bit zygote completely alone; this line is how a
-  # log shows which runtime is actually running.
-  _abi64=no
-  [ -f "$MODDIR/bin/zygisk-ptrace64" ] && _abi64=yes
-  _abi32=no
-  [ -f "$MODDIR/bin/zygisk-ptrace32" ] && _abi32=yes
-  ezz_log "runtime ABIs served: 64=$_abi64 32=$_abi32"
-
-  # The monitor resolves ./bin/zygiskd64, ./module.prop and the module
-  # directory ("..") relative to its working directory, so it has to be
-  # started from $MODDIR. Started anywhere else it exits at startup after
-  # "open original prop" and reports nothing else.
-  cd "$MODDIR" 2>/dev/null || ezz_log "WARN: cannot cd to $MODDIR; the monitor may not find its own files"
-
-  # Only a late-loaded root may kill a zygote that is already running. On a
-  # normal boot post-fs-data runs before init execs zygote, so there is nothing
-  # to kill, and a kill there would restart Android from inside the monitor.
-  _late_arg=""
-  [ "${EZZ_LATE_LOAD:-0}" = "1" ] && _late_arg="--late-load"
-  ezz_log "starting monitor: $_mon monitor $_late_arg (start $_starts this boot, cwd $(pwd 2>/dev/null), workdir $TMP_PATH)"
-  "$_mon" monitor $_late_arg >>"$EZZ_LOG" 2>&1 &
-  _pid=$!
-  echo "$_pid" > "$TMP_PATH/monitor.pid" 2>/dev/null
-
-  # Give it one second to fail. Everything it prints lands in the log above,
-  # so a crash here is readable instead of invisible.
-  sleep 1
-  if ezz_pid_alive "$_pid"; then
-    ezz_log "monitor running (pid $_pid)"
-  else
-    wait "$_pid" 2>/dev/null
-    _rc=$?
-    ezz_log "FATAL: monitor exited immediately (status $_rc); its output is in this log"
-    ezz_log "runtime status file: $([ -s "$TMP_PATH/module.prop" ] && echo present || echo 'missing or empty')"
-    return 1
-  fi
-}
-
-ezz_start_monitor
+# One monitor, 64-bit only. There is no 32-bit tracer any more: handing
+# zygote_secondary to one is what leaves a device stuck on the boot logo.
+if [ -f "$MODDIR/bin/zygisk-ptrace64" ]; then
+  zzlog "boot: starting the 64-bit monitor"
+  "$MODDIR/bin/zygisk-ptrace64" monitor >>"$LOG_FILE" 2>&1 &
+else
+  zzlog "boot: no monitor binary in $MODDIR/bin"
+fi

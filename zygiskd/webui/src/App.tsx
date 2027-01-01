@@ -2,9 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import IconArticle from "~icons/material-symbols/article";
 import IconFunctions from "~icons/material-symbols/functions";
 import IconHome from "~icons/material-symbols/home";
-import IconInfo from "~icons/material-symbols/info";
 import IconRefresh from "~icons/material-symbols/refresh";
-import IconShield from "~icons/material-symbols/shield";
 import IconSettings from "~icons/material-symbols/settings";
 import IconWidgets from "~icons/material-symbols/widgets";
 import { Icon } from "./components/atoms/Icon";
@@ -26,7 +24,6 @@ import {
 	type SystemSnapshot,
 } from "./state/system";
 import { tr } from "./utils/tr";
-import { AuditView } from "./views/AuditView";
 import { FnView } from "./views/FnView";
 import { GalleryView } from "./views/GalleryView";
 import { LogsView } from "./views/LogsView";
@@ -39,14 +36,7 @@ export const APPEARANCE_MODES = ["auto", "light", "dark", "amoled"] as const;
 const THEME_KEY = "onx-appearance";
 const SCALE_KEY = "onx-ui-scale";
 const REFRESH_MS = 6000;
-const PAGE_IDS = [
-	"status",
-	"modules",
-	"fn",
-	"audit",
-	"logs",
-	"settings",
-] as const;
+const PAGE_IDS = ["status", "modules", "fn", "logs", "settings"] as const;
 
 function prefersDark(): boolean {
 	return window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -151,14 +141,9 @@ export function App(): React.JSX.Element {
 		{ id: PAGE_IDS[0], label: tr("nav_status", "Status"), icon: IconHome },
 		{ id: PAGE_IDS[1], label: tr("nav_modules", "Modules"), icon: IconWidgets },
 		{ id: PAGE_IDS[2], label: tr("nav_fn", "FN"), icon: IconFunctions },
+		{ id: PAGE_IDS[3], label: tr("nav_logs", "Logs"), icon: IconArticle },
 		{
-			id: PAGE_IDS[3],
-			label: tr("nav_audit", "Audit"),
-			icon: IconShield,
-		},
-		{ id: PAGE_IDS[4], label: tr("nav_logs", "Logs"), icon: IconArticle },
-		{
-			id: PAGE_IDS[5],
+			id: PAGE_IDS[4],
 			label: tr("nav_settings", "Settings"),
 			icon: IconSettings,
 		},
@@ -204,32 +189,6 @@ export function App(): React.JSX.Element {
 				}
 			/>
 
-			{/*
-			 * The module stands down when the root manager's built-in Zygisk is
-			 * on, and until now it did that silently: the screens looked normal
-			 * while nothing was loaded. This says it, on every page, because a
-			 * user who turned the built-in on has no other way to know.
-			 */}
-			{snapshot.state?.keys.builtin_zygisk === "1" ? (
-				<div
-					role="status"
-					className="mx-4 mb-3 flex gap-3 rounded-onx-lg border border-onx-hairline-strong bg-onx-container p-3"
-				>
-					<Icon as={IconInfo} size="md" className="mt-0.5 shrink-0 text-onx-on" />
-					<span className="flex min-w-0 flex-col gap-1">
-						<span className="text-onx-body-strong text-onx-on">
-							{tr("builtin_title", "Built-in Zygisk is on")}
-						</span>
-						<span className="text-onx-caption text-onx-muted">
-							{tr(
-								"builtin_body",
-								"This module is standing down: the root manager is driving zygote, so nothing of it is loaded and none of your modules run. Turn Zygisk off in Magisk, reboot, and this module takes over.",
-							)}
-						</span>
-					</span>
-				</div>
-			) : null}
-
 			<main className="flex-1 pb-6">
 				{page === 0 ? <StatusView snapshot={snapshot} /> : null}
 				{page === 1 ? (
@@ -242,9 +201,8 @@ export function App(): React.JSX.Element {
 				{page === 2 ? (
 					<FnView snapshot={snapshot} onRefresh={refresh} onNotify={notify} />
 				) : null}
-				{page === 3 ? <AuditView /> : null}
-				{page === 4 ? <LogsView /> : null}
-				{page === 5 ? (
+				{page === 3 ? <LogsView /> : null}
+				{page === 4 ? (
 					<SettingsView
 						appearance={appearance}
 						onAppearanceChange={setAppearance}
