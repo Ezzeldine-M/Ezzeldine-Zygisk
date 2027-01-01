@@ -109,8 +109,10 @@ export function decodeBase64Utf8(encoded: string): string {
 
 /** Clamp a user-supplied log line count onto the supported range. */
 export function parseLogLineCount(value: number | string): number {
+	// No upper bound: the effective maximum is however many lines the log
+	// holds, and asking for more than that returns all of it.
 	const parsed = Number.parseInt(String(value), 10);
-	return Math.min(300, Math.max(20, Number.isFinite(parsed) ? parsed : 120));
+	return Math.max(20, Number.isFinite(parsed) ? parsed : 120);
 }
 
 /** Normalise version display: strip a leading v/V then add one. */

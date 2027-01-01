@@ -93,10 +93,12 @@ export function LogsView() {
 	const commitLines = useCallback(() => {
 		setLinesDraft((draft) => {
 			const parsed = Number(draft);
+			// Only the floor is enforced. There is no ceiling: the log is as long
+			// as it is, and asking for more lines than it holds returns all of it.
 			const value =
 				draft.trim() === "" || !Number.isFinite(parsed)
 					? 120
-					: Math.min(300, Math.max(20, Math.round(parsed)));
+					: Math.max(20, Math.round(parsed));
 			setLines(value);
 			return String(value);
 		});
@@ -207,7 +209,6 @@ export function LogsView() {
 							type="number"
 							inputMode="numeric"
 							min={20}
-							max={300}
 							value={linesDraft}
 							onChange={(event) => setLinesDraft(event.target.value)}
 							onBlur={commitLines}
