@@ -44,17 +44,23 @@ zzlog() {
 }
 
 # ── Runtime libraries ─────────────────────────────────────────────────────────
-if [ -f "$MODDIR/lib64/libzygisk.so" ]; then
-  create_sys_perm "$TMP_PATH/lib64"
-  cp "$MODDIR/lib64/libzygisk.so" "$TMP_PATH/lib64/libzygisk.so"
-  chcon u:object_r:system_file:s0 "$TMP_PATH/lib64/libzygisk.so"
-fi
+# Zygote cannot read a file under /data/adb, so the copy is given a type of its
+# own (ezzzygisk_lib_file, see sepolicy.rule) and zygote is granted that type
+# and nothing else there. The old copy is removed first so the file is created
+# fresh every boot, and the resulting label is logged: a wrong label here is
+# exactly what stops the injection, so it has to be visible in the log rather
+# than guessed at.
+install_lib() {
+  [ -f "$1" ] || return 0
+  create_sys_perm "$2"
+  rm -f "$2/libzygisk.so"
+  cp "$1" "$2/libzygisk.so"
+  chcon u:object_r:ezzzygisk_lib_file:s0 "$2/libzygisk.so" 2>>"$LOG_FILE"
+  zzlog "boot: $(ls -lZ "$2/libzygisk.so" 2>&1 | tail -1 | tr -s ' ')"
+}
 
-if [ -f "$MODDIR/lib/libzygisk.so" ]; then
-  create_sys_perm "$TMP_PATH/lib"
-  cp "$MODDIR/lib/libzygisk.so" "$TMP_PATH/lib/libzygisk.so"
-  chcon u:object_r:system_file:s0 "$TMP_PATH/lib/libzygisk.so"
-fi
+install_lib "$MODDIR/lib64/libzygisk.so" "$TMP_PATH/lib64"
+install_lib "$MODDIR/lib/libzygisk.so" "$TMP_PATH/lib"
 
 zzlog "boot: runtime bootstrap starting (api $(getprop ro.build.version.sdk 2>/dev/null), module $MODDIR)"
 
