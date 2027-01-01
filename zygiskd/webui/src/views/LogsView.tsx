@@ -82,10 +82,25 @@ export function LogsView() {
 	const copyTimer = useRef<number | undefined>(undefined);
 
 	const [lines, setLines] = useState(120);
+	// The input keeps its own text so it can be typed in, pasted into and
+	// cleared: clamping on every keystroke made the field impossible to edit.
+	const [linesDraft, setLinesDraft] = useState("120");
 	const [auto, setAuto] = useState(true);
 	const [filter, setFilter] = useState("");
 	const [raw, setRaw] = useState("");
 	const [copied, setCopied] = useState(false);
+
+	const commitLines = useCallback(() => {
+		setLinesDraft((draft) => {
+			const parsed = Number(draft);
+			const value =
+				draft.trim() === "" || !Number.isFinite(parsed)
+					? 120
+					: Math.min(300, Math.max(20, Math.round(parsed)));
+			setLines(value);
+			return String(value);
+		});
+	}, []);
 
 	const load = useCallback(async () => {
 		const element = preRef.current;
@@ -190,17 +205,15 @@ export function LogsView() {
 						<input
 							id="log-lines"
 							type="number"
+							inputMode="numeric"
 							min={20}
 							max={300}
-							value={lines}
-							onChange={(event) =>
-								setLines(
-									Math.min(
-										300,
-										Math.max(20, Number(event.target.value) || 120),
-									),
-								)
-							}
+							value={linesDraft}
+							onChange={(event) => setLinesDraft(event.target.value)}
+							onBlur={commitLines}
+							onKeyDown={(event) => {
+								if (event.key === "Enter") commitLines();
+							}}
 							className="h-10 w-20 shrink-0 rounded-onx-md bg-onx-container-high px-2 text-onx-body text-onx-on"
 						/>
 						<span className="shrink-0 text-onx-caption text-onx-muted">

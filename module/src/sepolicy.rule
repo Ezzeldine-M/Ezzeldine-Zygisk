@@ -2,21 +2,30 @@
 # Nothing here is about loading the library. The tracer hands libzygisk.so to
 # zygote as a file descriptor it copies into a memfd the target owns, so zygote
 # never opens a path inside the module directory and no rule is needed for the
-# library at all.
+# library itself.
 #
-# These lines are only about reaching the daemon's control socket afterwards,
-# which every Zygisk runtime has to do:
+# These lines are only about the injected library reaching the daemon's control
+# socket afterwards, which every Zygisk runtime has to do:
 #
 #   * zygote must be able to walk to the socket, which lives in the module's
 #     work directory under /data/adb;
-#   * the daemon is a root process, so the socket it binds carries the root
-#     domain's type: magisk under Magisk, su under KernelSU and APatch;
-#   * zygote writes to it and connects, and the daemon side accepts.
+#   * the socket carries zygisk_file when the daemon's own chcon succeeds, and
+#     otherwise whatever type it was created with, so zygote is granted on each
+#     of the types it can realistically carry: our own, the root domain's
+#     (magisk under Magisk, su under KernelSU and APatch), and zygote's own,
+#     which the daemon uses as a socket create context for some of its sockets;
+#   * the daemon side accepts the connection.
 #
 # Only standard AOSP and root-manager types are named, nothing device-specific,
 # so the same lines hold on any device and any root manager.
 
+type zygisk_file file_type
+typeattribute zygisk_file mlstrustedobject
+
 allow zygote adb_data_file dir search
+
+allow zygote zygisk_file sock_file { read write }
+allow zygote zygisk_file unix_stream_socket connectto
 
 allow zygote magisk sock_file { read write }
 allow zygote magisk unix_stream_socket connectto
@@ -25,3 +34,6 @@ allow magisk zygote unix_stream_socket accept
 allow zygote su sock_file { read write }
 allow zygote su unix_stream_socket connectto
 allow su zygote unix_stream_socket accept
+
+allow zygote zygote sock_file { read write }
+allow zygote zygote unix_stream_socket connectto
