@@ -7,8 +7,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <cstdlib>
 #include <csignal>
+#include <cstdlib>
+#include <cstring>
 #include <sstream>
 
 #include "daemon.hpp"
@@ -18,6 +19,30 @@
 #include "utils.hpp"
 
 namespace {
+
+/// How long the injector is given before the target is resumed regardless.
+/// A normal injection takes a second or two; the margin is for a slow device.
+constexpr int kInjectorWatchdogSeconds = 25;
+
+/// True while the process is stopped or being traced, read from
+/// /proc/<pid>/stat. The state letter is the first field after the
+/// parenthesised command name, which can itself contain spaces and brackets.
+bool process_is_stopped(int pid) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[512];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return false;
+    buf[n] = '\0';
+    const char *close_paren = strrchr(buf, ')');
+    if (close_paren == nullptr) return false;
+    const char *state = close_paren + 1;
+    while (*state == ' ') state++;
+    return *state == 'T' || *state == 't';
+}
 
 /// Quiet variant of get_program(): most /proc entries are not readable or
 /// not even a PID (kernel threads, zombies, "self", "net", ...), which is
@@ -674,6 +699,22 @@ bool AppMonitor::SigChldHandler::handleExecEvent(int pid, int &status) {
             } else if (p == -1) {
                 PLOGE("fork injector daemon");
                 kill(pid, SIGCONT);
+            } else {
+                // The injector drives the target through ptrace, so anything that
+                // blocks inside it leaves zygote stopped and the device on the
+                // boot logo, and it cannot rescue itself from that state. Watch it
+                // from outside: if the target is still stopped after the deadline,
+                // resume it. Failing to inject is acceptable, a frozen zygote is
+                // not.
+                if (fork_dont_care() == 0) {
+                    for (int waited = 0; waited < kInjectorWatchdogSeconds; waited++) sleep(1);
+                    if (process_is_stopped(pid)) {
+                        LOGW("zygote %d still stopped after %d s, resuming it without injection",
+                             pid, kInjectorWatchdogSeconds);
+                        kill(pid, SIGCONT);
+                    }
+                    _exit(0);
+                }
             }
 
             handled = true;

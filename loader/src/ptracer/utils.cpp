@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <link.h>
 #include <sched.h>
+#include <signal.h>
 #include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/ptrace.h>
@@ -15,6 +16,8 @@
 #include <unistd.h>
 
 #include <array>
+#include <cerrno>
+#include <chrono>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -532,6 +535,32 @@ void tracee_skip_syscall(int pid) {
 #endif
 }
 
+// --- Bounded ptrace waits ----------------------------------------------------
+//
+// Every wait in the injection path is bounded. A tracee that never reaches the
+// stop we are waiting for must never be left stopped: zygote frozen at its
+// entry point is a device sitting on the boot logo, which is the one failure
+// this runtime must not produce. On a timeout the caller detaches and resumes
+// the target, exactly like a failed injection does.
+static constexpr int kWaitTimeoutMs = 15000;
+
+static bool wait_bounded(int pid, int *status, int flags, int timeout_ms) {
+    const auto started = std::chrono::steady_clock::now();
+    while (true) {
+        pid_t r = waitpid(pid, status, flags | WNOHANG);
+        if (r == pid) return true;
+        if (r == -1 && errno != EINTR) return false;
+        const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - started)
+                                .count();
+        if (waited >= timeout_ms) {
+            errno = ETIMEDOUT;
+            return false;
+        }
+        usleep(1000);
+    }
+}
+
 /**
  * @brief Waits for a ptrace event, handling seccomp events specifically.
  *
@@ -544,11 +573,19 @@ void tracee_skip_syscall(int pid) {
  */
 void wait_for_trace(int pid, int *status, int flags) {
     while (true) {
-        if (waitpid(pid, status, flags) == -1) {
+        if (!wait_bounded(pid, status, flags, kWaitTimeoutMs)) {
             if (errno == EINTR) {
                 continue;  // Interrupted by a signal, just retry.
             }
-            PLOGE("waitpid(%d)", pid);
+            if (errno == ETIMEDOUT) {
+                LOGE("process %d did not stop within %d ms", pid, kWaitTimeoutMs);
+            } else {
+                PLOGE("waitpid(%d)", pid);
+            }
+            // Whatever went wrong, the target must not stay stopped: detach and
+            // resume it, then give up on this injection.
+            ptrace(PTRACE_DETACH, pid, 0, SIGCONT);
+            kill(pid, SIGCONT);
             exit(1);
         }
 
@@ -674,9 +711,14 @@ uintptr_t find_syscall_gadget(int pid, const std::vector<MapInfo> &remote_info) 
 
 bool wait_for_ptrace_syscall_stop(int pid, int *status) {
     while (true) {
-        if (waitpid(pid, status, __WALL) == -1) {
+        if (!wait_bounded(pid, status, __WALL, kWaitTimeoutMs)) {
             if (errno == EINTR) continue;
-            PLOGE("waitpid(%d) awaiting syscall-stop", pid);
+            if (errno == ETIMEDOUT) {
+                LOGE("process %d did not reach a syscall stop within %d ms", pid,
+                     kWaitTimeoutMs);
+            } else {
+                PLOGE("waitpid(%d) awaiting syscall-stop", pid);
+            }
             return false;
         }
         if (WIFEXITED(*status) || WIFSIGNALED(*status)) {
@@ -684,7 +726,6 @@ bool wait_for_ptrace_syscall_stop(int pid, int *status) {
             return false;
         }
         if (WIFSTOPPED(*status)) return true;
-        // Not a stop we care about (shouldn't normally happen under __WALL); loop.
     }
 }
 
@@ -765,6 +806,11 @@ long remote_syscall(int pid, struct user_regs_struct &regs, uintptr_t syscall_ga
         }
         int status;
         if (!wait_for_ptrace_syscall_stop(pid, &status)) {
+            restore();
+            return -1;
+        }
+        if (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP) {
+            LOGE("remote_syscall: expected a syscall stop, got %s", parse_status(status).c_str());
             restore();
             return -1;
         }

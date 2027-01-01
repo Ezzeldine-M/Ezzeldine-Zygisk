@@ -405,13 +405,20 @@ bool inject_on_main(int pid, const char *lib_path) {
 
         map = MapInfo::Scan(std::to_string(pid));
         for (const auto &info : map) {
-            // The mapping carries the label the linker was given, not the
-            // library's original file name.
-            if (info.path.find("jit-cache-zygisk") != std::string::npos ||
-                info.path.find("libzygisk.so") != std::string::npos) {
+            // A memfd mapping shows the descriptor's own name in /proc/self/maps
+            // ("/memfd:libzygisk (deleted)"), not the file name the library was
+            // built as, so match on the stem. A zero base must never reach
+            // entry(): it would be dereferenced inside zygote.
+            if (info.path.find("libzygisk") != std::string::npos ||
+                info.path.find("jit-cache-zygisk") != std::string::npos) {
                 if (start_addr == nullptr) start_addr = (void *) info.start;
                 block_size += (info.end - info.start);
             }
+        }
+        if (start_addr == nullptr || block_size == 0) {
+            close_remote_fd();
+            return abort_injection(
+                "the library is loaded but not visible in the target's maps; not calling entry");
         }
         LOGV("found injected library mapped from %p with total size %zu", start_addr,
              block_size);
@@ -512,11 +519,22 @@ bool inject_on_main(int pid, const char *lib_path) {
 // Common wait routine to avoid repetition.
 // Returns false if wait failed or process died unexpectedly.
 static bool wait_for_process(int pid, int *status) {
-    if (waitpid(pid, status, __WALL) < 0) {
-        PLOGE("waitpid on PID %d", pid);
-        return false;
+    // Bounded: a target that never reaches the stop we expect must not leave
+    // zygote frozen, because that is a device stuck on the boot logo.
+    constexpr int kTimeoutMs = 15000;
+    for (int waited = 0;; waited++) {
+        pid_t r = waitpid(pid, status, __WALL | WNOHANG);
+        if (r == pid) return true;
+        if (r == -1 && errno != EINTR) {
+            PLOGE("waitpid on PID %d", pid);
+            return false;
+        }
+        if (waited >= kTimeoutMs) {
+            LOGE("PID %d did not stop within %d ms", pid, kTimeoutMs);
+            return false;
+        }
+        usleep(1000);
     }
-    return true;
 }
 
 /**
