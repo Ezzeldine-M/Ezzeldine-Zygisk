@@ -23,7 +23,6 @@ const DEV_STATE = [
 	"\tmonitor: \t tracing",
 	"",
 	"\tzygote64:\t injected",
-	"\tzygote32:\t injected",
 	"",
 	"\tdaemon64:\t running",
 	"",

@@ -8,10 +8,10 @@ import {
 	type SystemState,
 	shellQuote,
 } from "./cli_parse";
-import { WORKDIR } from "./module_info";
+import { MODULE_ID, WORKDIR } from "./module_info";
 
-const MODDIR = "/data/adb/modules/onyxzygisk";
-const STAGED_MODDIR = "/data/adb/modules_update/onyxzygisk";
+const MODDIR = `/data/adb/modules/${MODULE_ID}`;
+const STAGED_MODDIR = `/data/adb/modules_update/${MODULE_ID}`;
 
 /**
  * The runtime's own log file.

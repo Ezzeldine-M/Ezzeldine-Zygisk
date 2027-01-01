@@ -1,4 +1,14 @@
 /**
+ * The module's id.
+ *
+ * It is the directory name under /data/adb/modules, so every path the WebUI
+ * builds for the installed module derives from it. It must match `moduleId` in
+ * the root build.gradle.kts, which is what the packaging step substitutes into
+ * module.prop.
+ */
+export const MODULE_ID = "ezzzygisk";
+
+/**
  * The module's display name.
  *
  * Deliberately not a translation key: it is a product name, and the same

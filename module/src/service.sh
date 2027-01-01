@@ -24,12 +24,6 @@ zzlog() {
 
 cd "$MODDIR"
 
-# The two paths zygote has to reach are the library copy and the daemon's
-# control socket. Their labels are the first thing to check when injection
-# fails, so record them here where both exist.
-zzlog "service: $(ls -lZ "@WORK_DIRECTORY@/lib64/libzygisk.so" 2>&1 | tail -1 | tr -s ' ')"
-zzlog "service: $(ls -lZ "@WORK_DIRECTORY@/cp64.sock" 2>&1 | tail -1 | tr -s ' ')"
-
 if [ "$(which magisk)" ]; then
   for file in ../*; do
     if [ -d "$file" ] && [ -d "$file/zygisk" ] && ! [ -f "$file/disable" ]; then

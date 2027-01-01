@@ -1,46 +1,27 @@
-type zygisk_file file_type
-typeattribute zygisk_file mlstrustedobject
-allow zygote zygisk_file sock_file {read write}
-
-allow zygote magisk lnk_file read
-allow zygote unlabeled file {read open}
-allow zygote zygote capability sys_chroot
-allow zygote su dir search
-allow zygote su {lnk_file file} read
+# ── What this file is for ─────────────────────────────────────────────────────
+# Nothing here is about loading the library. The tracer hands libzygisk.so to
+# zygote as a file descriptor it copies into a memfd the target owns, so zygote
+# never opens a path inside the module directory and no rule is needed for the
+# library at all.
+#
+# These lines are only about reaching the daemon's control socket afterwards,
+# which every Zygisk runtime has to do:
+#
+#   * zygote must be able to walk to the socket, which lives in the module's
+#     work directory under /data/adb;
+#   * the daemon is a root process, so the socket it binds carries the root
+#     domain's type: magisk under Magisk, su under KernelSU and APatch;
+#   * zygote writes to it and connects, and the daemon side accepts.
+#
+# Only standard AOSP and root-manager types are named, nothing device-specific,
+# so the same lines hold on any device and any root manager.
 
 allow zygote adb_data_file dir search
-allow zygote zygote process execmem
-allow system_server system_server process execmem
-allow zygote tmpfs file *
-allow zygote appdomain_tmpfs file *
-allow zygote proc file *
-allow zygote nsfs file *
 
-# ── The injected library ──────────────────────────────────────────────────────
-# Zygote may walk through /data/adb but may not read a file inside it, which is
-# why loading the library from there failed with EACCES. The copy the bootstrap
-# makes therefore gets a type of its own, and zygote is granted exactly that
-# file: open/read/getattr to load it, map to mmap it, execute for the mapping,
-# and execmod for the loader's mprotect from its temporary RW mapping to R+X.
-# Nothing here widens zygote's access to /data/adb in general.
-type ezzzygisk_lib_file file_type
-
-allow magisk ezzzygisk_lib_file file { read open getattr map }
-allow zygote ezzzygisk_lib_file file { read open getattr map execute execmod }
-
-# The bootstrap relabels the copy itself. Without these the chcon is denied
-# silently and the file keeps the type it was created with (the creating
-# process's own), which is the failure this is fixing.
-allow magisk magisk file relabelfrom
-allow magisk adb_data_file file relabelfrom
-allow magisk system_file file relabelfrom
-allow magisk ezzzygisk_lib_file file relabelto
-
-# The daemon's control socket: zygiskd is exec'd by the monitor and stays in the
-# magisk domain, so the socket it binds is magisk:sock_file. Zygote connects to
-# it right after the library loads and again in every forked child, so it needs
-# the file write and the stream connect, not just the zygisk_file grant above.
 allow zygote magisk sock_file { read write }
 allow zygote magisk unix_stream_socket connectto
-# The daemon side of the same handshake: magiskd accepting the connection.
 allow magisk zygote unix_stream_socket accept
+
+allow zygote su sock_file { read write }
+allow zygote su unix_stream_socket connectto
+allow su zygote unix_stream_socket accept

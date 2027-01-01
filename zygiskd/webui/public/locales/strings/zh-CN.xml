@@ -28,7 +28,6 @@
 	<string name="status_version">版本</string>
 	<string name="status_zygote_section">Zygote</string>
 	<string name="status_zygote64">Zygote 64 位</string>
-	<string name="status_zygote32">Zygote 32 位</string>
 	<string name="status_install_section">安装</string>
 	<string name="status_installed">模块文件</string>
 	<string name="status_installed_yes">已安装</string>

@@ -1,18 +1,26 @@
+#include <android/dlext.h>
 #include <dlfcn.h>
 #include <elf.h>
+#include <fcntl.h>
 #include <link.h>
 #include <signal.h>
 #include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/ptrace.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cerrno>
 #include <cinttypes>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -228,54 +236,168 @@ bool inject_on_main(int pid, const char *lib_path) {
     uintptr_t injector_entry = 0;
     bool custom_loaded = false;
 
-    // --- Primary load: remote dlopen() through the system linker ---
+    // --- Hand the library to the target as a file descriptor ---
+    // The target must never open a path under /data/adb: Samsung denies zygote
+    // every file there, and making that work would need a policy rule per
+    // device, which is exactly what this module must not carry. So the target
+    // creates a memfd of its own and we copy the library into it: the hand-off
+    // is a descriptor that already lives inside the target, and no path is ever
+    // resolved against the target's policy.
+    int local_lib_fd = open(lib_path, O_RDONLY | O_CLOEXEC);
+    if (local_lib_fd < 0) {
+        PLOGE("open %s", lib_path);
+        return abort_injection("could not open the library to hand it over");
+    }
+    struct stat lib_stat {};
+    if (fstat(local_lib_fd, &lib_stat) != 0 || lib_stat.st_size <= 0) {
+        close(local_lib_fd);
+        return abort_injection("could not read the library size");
+    }
+    const size_t lib_size = (size_t) lib_stat.st_size;
+
+    auto syscall_gadget = find_syscall_gadget(pid, map);
+    if (syscall_gadget == 0) {
+        close(local_lib_fd);
+        return abort_injection("could not find a syscall instruction in the target process");
+    }
+
+    long syscall_args[6] = {};
+
+    // The descriptor has to be created inside the target. Moving one in from
+    // outside would mean opening /proc/<pid>/fd, which is a cross-domain access
+    // with its own policy requirement, and this is the thing being avoided.
+    auto remote_memfd_name = push_string(pid, regs, "libzygisk");
+    if (remote_memfd_name == 0) {
+        close(local_lib_fd);
+        return abort_injection("failed to stage the memfd name in the target");
+    }
+    syscall_args[0] = (long) remote_memfd_name;
+    syscall_args[1] = 0;
+    long remote_lib_fd =
+        remote_syscall(pid, regs, syscall_gadget, __NR_memfd_create, syscall_args, 2);
+    if (remote_lib_fd < 0) {
+        LOGE("remote memfd_create failed: %ld", remote_lib_fd);
+        close(local_lib_fd);
+        return abort_injection("the target could not create a memfd for the library");
+    }
+
+    // Copy the bytes in through the target's own write(): they travel over the
+    // ptrace channel that already carries relocations, so the module directory
+    // is only ever opened by this root process.
+    constexpr size_t kChunk = 64 * 1024;
+    std::vector<uint8_t> chunk(kChunk);
+    regs.REG_SP -= kChunk;
+    align_stack(regs);
+    uintptr_t remote_chunk = (uintptr_t) regs.REG_SP;
+    bool copied = true;
+    for (size_t off = 0; off < lib_size;) {
+        size_t len = std::min(kChunk, lib_size - off);
+        if (pread(local_lib_fd, chunk.data(), len, (off_t) off) != (ssize_t) len) {
+            LOGE("short read from %s at offset %zu", lib_path, off);
+            copied = false;
+            break;
+        }
+        if (write_proc(pid, remote_chunk, chunk.data(), len) != (ssize_t) len) {
+            LOGE("failed to stage library bytes in the target at offset %zu", off);
+            copied = false;
+            break;
+        }
+        syscall_args[0] = remote_lib_fd;
+        syscall_args[1] = (long) remote_chunk;
+        syscall_args[2] = (long) len;
+        long written = remote_syscall(pid, regs, syscall_gadget, __NR_write, syscall_args, 3);
+        if (written != (long) len) {
+            LOGE("remote write to the library memfd failed: %ld", written);
+            copied = false;
+            break;
+        }
+        off += len;
+    }
+    close(local_lib_fd);
+    if (!copied) {
+        syscall_args[0] = remote_lib_fd;
+        remote_syscall(pid, regs, syscall_gadget, __NR_close, syscall_args, 1);
+        return abort_injection("failed to copy the library into the target");
+    }
+    LOGI("handed the library to the target as fd %ld (%zu bytes)", remote_lib_fd, lib_size);
+
+    // The custom loader and the dlerror diagnostics still speak in paths, and
+    // /proc/self/fd/<n> is the target's own descriptor: it resolves inside the
+    // target with no policy question at all.
+    std::string fd_path = "/proc/self/fd/" + std::to_string((long) remote_lib_fd);
+    auto close_remote_fd = [&]() {
+        syscall_args[0] = remote_lib_fd;
+        remote_syscall(pid, regs, syscall_gadget, __NR_close, syscall_args, 1);
+    };
+
+    // --- Primary load: remote android_dlopen_ext() from that descriptor ---
     // Let bionic perform relocations and C++ constructor ordering whenever it
-    // accepts the path.  Besides being simpler, this is important for zygote
-    // safety: a failed hand-written constructor sequence may already have
-    // mutated global state before it faults, so it must never be attempted
+    // accepts the descriptor. Besides being simpler, this is important for
+    // zygote safety: a failed hand-written constructor sequence may already
+    // have mutated global state before it faults, so it must never be attempted
     // speculatively on devices where the normal linker works.
-    LOGV("executing remote call to dlopen(\"%s\")", lib_path);
-    auto dlopen_addr = find_func_addr(local_map, map, "libdl.so", "dlopen");
-    if (dlopen_addr == nullptr) {
-        return abort_injection("could not find address of dlopen in the target process");
-    }
     std::vector<long> args;
-    auto remote_lib_path = push_string(pid, regs, lib_path);
-    if (remote_lib_path == 0) {
-        return abort_injection("failed to push library path to target");
-    }
-    args.push_back((long) remote_lib_path);
-    args.push_back((long) RTLD_NOW);
+    void *remote_handle = nullptr;
     bool dlopen_call_succeeded = false;
-    auto remote_handle = remote_call(pid, regs, (uintptr_t) dlopen_addr,
-                                     (uintptr_t) libc_return_addr, args,
-                                     &dlopen_call_succeeded);
+    auto dlopen_ext_addr = find_func_addr(local_map, map, "libdl.so", "android_dlopen_ext");
+    if (dlopen_ext_addr != nullptr) {
+        // The name is a label only: the linker loads the file behind the fd and
+        // records this string in its solist and in /proc/self/maps.
+        auto remote_lib_name = push_string(pid, regs, "/jit-cache-zygisk");
+        if (remote_lib_name == 0) {
+            close_remote_fd();
+            return abort_injection("failed to stage the library name in the target");
+        }
+        android_dlextinfo info{};
+        info.flags = ANDROID_DLEXT_USE_LIBRARY_FD;
+        info.library_fd = (int) remote_lib_fd;
+        regs.REG_SP -= sizeof(info);
+        align_stack(regs);
+        uintptr_t remote_info = (uintptr_t) regs.REG_SP;
+        if (write_proc(pid, remote_info, &info, sizeof(info)) != (ssize_t) sizeof(info)) {
+            close_remote_fd();
+            return abort_injection("failed to stage the dlopen arguments in the target");
+        }
+        LOGV("executing remote call to android_dlopen_ext(fd %ld)", remote_lib_fd);
+        args.clear();
+        args.push_back((long) remote_lib_name);
+        args.push_back((long) RTLD_NOW);
+        args.push_back((long) remote_info);
+        remote_handle = (void *) remote_call(pid, regs, (uintptr_t) dlopen_ext_addr,
+                                            (uintptr_t) libc_return_addr, args,
+                                            &dlopen_call_succeeded);
+    } else {
+        LOGW("the target's linker does not export android_dlopen_ext");
+    }
 
     // A signal or unexpected ptrace stop while running the system linker is not
-    // a namespace rejection.  The tracee may be partially modified, so abort
-    // instead of trying another loader in the same zygote.
+    // a rejection. The tracee may be partially modified, so abort instead of
+    // trying another loader in the same zygote.
     if (!dlopen_call_succeeded) {
+        close_remote_fd();
         return abort_injection("remote dlopen did not return cleanly");
     }
 
-    if (remote_handle != 0) {
-        LOGI("successfully loaded library via remote dlopen, handle: 0x%" PRIxPTR,
-             remote_handle);
+    if (remote_handle != nullptr) {
+        LOGI("successfully loaded library from the handed-over descriptor, handle: 0x%" PRIxPTR,
+             (uintptr_t) remote_handle);
 
         LOGV("executing remote call to dlsym to find the 'entry' symbol");
         auto dlsym_addr = find_func_addr(local_map, map, "libdl.so", "dlsym");
         if (dlsym_addr == nullptr) {
+            close_remote_fd();
             return abort_injection("could not find address of dlsym in the target process");
         }
         args.clear();
         auto remote_entry_str = push_string(pid, regs, "entry");
-        args.push_back(remote_handle);
+        args.push_back((long) remote_handle);
         args.push_back((long) remote_entry_str);
         bool dlsym_call_succeeded = false;
         injector_entry = remote_call(pid, regs, (uintptr_t) dlsym_addr,
                                      (uintptr_t) libc_return_addr, args,
                                      &dlsym_call_succeeded);
         if (!dlsym_call_succeeded || injector_entry == 0) {
+            close_remote_fd();
             return abort_injection(
                 "dlsym failed to find the 'entry' symbol in the injected library");
         }
@@ -283,22 +405,27 @@ bool inject_on_main(int pid, const char *lib_path) {
 
         map = MapInfo::Scan(std::to_string(pid));
         for (const auto &info : map) {
-            if (info.path.find("libzygisk.so") != std::string::npos) {
+            // The mapping carries the label the linker was given, not the
+            // library's original file name.
+            if (info.path.find("jit-cache-zygisk") != std::string::npos ||
+                info.path.find("libzygisk.so") != std::string::npos) {
                 if (start_addr == nullptr) start_addr = (void *) info.start;
                 block_size += (info.end - info.start);
             }
         }
         LOGV("found injected library mapped from %p with total size %zu", start_addr,
              block_size);
+        close_remote_fd();
     } else {
-        // dlopen returned normally but rejected the path.  This is the narrow
-        // case the custom loader exists for (notably some KernelSU LKM linker
-        // namespaces), so collect diagnostics and then use it as a fallback.
-        LOGW("remote dlopen rejected the library; trying the custom loader fallback");
+        // The linker returned normally but refused the descriptor. This is the
+        // narrow case the custom loader exists for, so collect diagnostics and
+        // then map the library from the same descriptor by hand.
+        LOGW("the system linker rejected the library descriptor; trying the custom loader");
         if (auto access_addr = find_func_addr(local_map, map, "libc.so", "access");
             access_addr != nullptr) {
             args.clear();
-            args.push_back((long) remote_lib_path);
+            auto remote_fd_path = push_string(pid, regs, fd_path.c_str());
+            args.push_back((long) remote_fd_path);
             args.push_back(R_OK);
             bool access_call_succeeded = false;
             auto access_ret = remote_call(pid, regs, (uintptr_t) access_addr,
@@ -306,7 +433,7 @@ bool inject_on_main(int pid, const char *lib_path) {
                                           &access_call_succeeded);
             if (access_call_succeeded) {
                 LOGW("target-side access(\"%s\", R_OK) returned %ld (0 = readable)",
-                     lib_path, (long) access_ret);
+                     fd_path.c_str(), (long) access_ret);
             }
         }
 
@@ -337,14 +464,17 @@ bool inject_on_main(int pid, const char *lib_path) {
 
         uintptr_t rc_base = 0, rc_entry = 0;
         size_t rc_size = 0;
-        if (!remote_csoloader_load_and_resolve_entry(pid, regs, map, local_map, lib_path,
-                                                      &rc_base, &rc_size, &rc_entry)) {
-            return abort_injection("both remote dlopen and the custom loader failed");
+        if (!remote_csoloader_load_and_resolve_entry(pid, regs, map, local_map,
+                                                     fd_path.c_str(), &rc_base, &rc_size,
+                                                     &rc_entry)) {
+            close_remote_fd();
+            return abort_injection("both the system linker and the custom loader failed");
         }
         start_addr = (void *) rc_base;
         block_size = rc_size;
         injector_entry = rc_entry;
         custom_loaded = true;
+        close_remote_fd();
         LOGI("mapped libzygisk via the custom loader fallback at %p (entry 0x%" PRIxPTR ")",
              start_addr, injector_entry);
     }

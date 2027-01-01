@@ -9,7 +9,6 @@
 create_sys_perm() {
   mkdir -p "$1"
   chmod 555 "$1"
-  chcon u:object_r:system_file:s0 "$1"
 }
 
 TMP_PATH=@WORK_DIRECTORY@
@@ -44,19 +43,12 @@ zzlog() {
 }
 
 # ── Runtime libraries ─────────────────────────────────────────────────────────
-# Zygote cannot read a file under /data/adb, so the copy is given a type of its
-# own (ezzzygisk_lib_file, see sepolicy.rule) and zygote is granted that type
-# and nothing else there. The old copy is removed first so the file is created
-# fresh every boot, and the resulting label is logged: a wrong label here is
-# exactly what stops the injection, so it has to be visible in the log rather
-# than guessed at.
+# The tracer reads this copy and hands it to zygote as a file descriptor, so the
+# file needs no label and zygote never opens it: only the root tracer reads it.
 install_lib() {
   [ -f "$1" ] || return 0
   create_sys_perm "$2"
-  rm -f "$2/libzygisk.so"
   cp "$1" "$2/libzygisk.so"
-  chcon u:object_r:ezzzygisk_lib_file:s0 "$2/libzygisk.so" 2>>"$LOG_FILE"
-  zzlog "boot: $(ls -lZ "$2/libzygisk.so" 2>&1 | tail -1 | tr -s ' ')"
 }
 
 install_lib "$MODDIR/lib64/libzygisk.so" "$TMP_PATH/lib64"
