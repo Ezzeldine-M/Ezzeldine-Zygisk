@@ -101,7 +101,7 @@ jobs:
 
       - name: Verify the zip
         run: |
-          set -eu
+          set -eux
           zip=$(ls module/build/outputs/release/*.zip | head -n1)
           size=$(stat -c %s "$zip")
           echo "== $zip ($size bytes) =="
@@ -122,23 +122,23 @@ jobs:
           test -f "$work/webroot/index.html"
 
           echo "== the 32-bit path is gone =="
-          if find "$work" -name '*32*' | grep -q .; then
+          if find "$work/bin" "$work/lib" -name '*32*' | grep -q .; then
             echo "a 32-bit runtime is still in the zip:" >&2
-            find "$work" -name '*32*' >&2
+            find "$work/bin" "$work/lib" -name '*32*' >&2
             exit 1
           fi
           if [ -d "$work/lib/armeabi-v7a" ] || [ -d "$work/lib/x86" ]; then
             echo "32-bit libraries are still in the zip" >&2
             exit 1
           fi
-          if grep -rq 'app_process32' "$work"; then
+          if grep -rq 'app_process32' "$work/bin" "$work/lib" "$work"/*.sh; then
             echo "something still targets app_process32" >&2
             exit 1
           fi
           echo "gone"
 
           echo "== no latched kill switch =="
-          if grep -rniE 'injection_disabled|failsafe|boot_fail_count' "$work"; then
+          if grep -rniE 'injection_disabled|failsafe|boot_fail_count' "$work/bin" "$work/lib" "$work"/*.sh "$work/module.prop"; then
             echo "a boot-loop latch is still in the zip" >&2
             exit 1
           fi

@@ -280,10 +280,22 @@ export class Cli {
 	 */
 	async setHotplugMaster(enabled: boolean): Promise<void> {
 		const flag = `${WORKDIR}/hotplug_off`;
-		await this.#runChecked(
-			enabled ? `rm -f ${shellQuote(flag)}` : `touch ${shellQuote(flag)}`,
-			"update hot-plug setting",
+		// Judge by the file, never by the bridge's exit code: this host reports a
+		// non-zero status for commands that worked, and the switch used to show a
+		// failure for a change that had already landed.
+		const result = await this.#exec(
+			[
+				enabled ? `rm -f ${shellQuote(flag)}` : `touch ${shellQuote(flag)}`,
+				`{ [ -f ${shellQuote(flag)} ] && echo 1; } || echo 0`,
+			].join("\n"),
 		);
+		const landed =
+			(result.stdout.trim().split("\n").pop() ?? "").trim() ===
+			(enabled ? "0" : "1");
+		if (!landed) {
+			const detail = (result.stdout || result.stderr).trim();
+			throw new Error(detail || "update hot-plug setting failed");
+		}
 	}
 
 	/**
@@ -293,12 +305,23 @@ export class Cli {
 	 */
 	async setMountMode(mode: MountMode): Promise<void> {
 		const flag = `${WORKDIR}/mount_mode`;
-		await this.#runChecked(
-			mode === "revert"
-				? `rm -f ${shellQuote(flag)}`
-				: `printf '%s' ${shellQuote(mode)} > ${shellQuote(flag)}`,
-			"update mount mode",
+		// Same rule as the hot-plug switch: the file is the answer, not the exit
+		// code the host bridge reports.
+		const result = await this.#exec(
+			[
+				mode === "revert"
+					? `rm -f ${shellQuote(flag)}`
+					: `printf '%s' ${shellQuote(mode)} > ${shellQuote(flag)}`,
+				`cat ${shellQuote(flag)} 2>/dev/null || echo revert`,
+			].join("\n"),
 		);
+		const landed =
+			(result.stdout.trim().split("\n").pop() ?? "").trim() ===
+			(mode === "revert" ? "revert" : mode);
+		if (!landed) {
+			const detail = (result.stdout || result.stderr).trim();
+			throw new Error(detail || "update mount mode failed");
+		}
 	}
 
 	async #runChecked(command: string, operation: string): Promise<ExecResult> {

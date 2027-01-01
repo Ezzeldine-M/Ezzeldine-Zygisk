@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { MOUNT_MODES, type MountMode } from "../cli_parse";
 import { Card } from "../components/atoms/Card";
 import { Slider } from "../components/atoms/Slider";
@@ -42,24 +43,36 @@ export function SettingsView({
 	onRefresh,
 	onNotify,
 }: SettingsViewProps) {
-	const masterOn = snapshot.state?.keys.hotplug !== "0";
-	const mountMode = snapshot.state?.keys.mount_mode ?? "revert";
+	// The controls follow the tap, not the round trip: a status refresh is a
+	// shell round trip through the root bridge and takes seconds, so waiting for
+	// it made every switch look stuck. Each entry is dropped once the refresh
+	// that follows the write comes back, and the snapshot takes over again.
+	const [pendingMaster, setPendingMaster] = useState<boolean | null>(null);
+	const [pendingMode, setPendingMode] = useState<string | null>(null);
+	const masterOn = pendingMaster ?? snapshot.state?.keys.hotplug !== "0";
+	const mountMode = pendingMode ?? snapshot.state?.keys.mount_mode ?? "revert";
 
 	async function toggleMaster(enabled: boolean): Promise<void> {
+		setPendingMaster(enabled);
 		try {
 			await cli.setHotplugMaster(enabled);
 			await onRefresh();
 		} catch (error) {
 			onNotify(messageOf(error), "error");
+		} finally {
+			setPendingMaster(null);
 		}
 	}
 
 	async function changeMountMode(mode: string): Promise<void> {
+		setPendingMode(mode);
 		try {
 			await cli.setMountMode(mode as MountMode);
 			await onRefresh();
 		} catch (error) {
 			onNotify(messageOf(error), "error");
+		} finally {
+			setPendingMode(null);
 		}
 	}
 
