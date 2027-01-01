@@ -117,7 +117,7 @@ jobs:
           grep -qx "id=ezzzygisk" "$work/module.prop"
           grep -qx "name=Ezzeldine Zygisk" "$work/module.prop"
           grep -qx "author=Ezzeldine" "$work/module.prop"
-          grep -q "^description=.*Forked from Neo Zygisk" "$work/module.prop"
+          grep -qx "description=A Zygisk implementation via ptrace, with FN (Functional Node) modules. A fork of Onyx Zygisk." "$work/module.prop"
           grep -qx "updateJson=https://raw.githubusercontent.com/${{ github.repository }}/master/update.json" "$work/module.prop"
           test -f "$work/webroot/index.html"
 
