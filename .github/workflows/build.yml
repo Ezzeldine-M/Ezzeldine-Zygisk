@@ -110,8 +110,14 @@ jobs:
 
           echo "== module.prop =="
           cat "$work/module.prop"
-          grep -qx "version=${{ steps.ver.outputs.name }}" "$work/module.prop"
-          grep -qx "versionCode=${{ steps.ver.outputs.code }}" "$work/module.prop"
+          grep -qx "version=${{ steps.ver.outputs.name }}" "$work/module.prop" || {
+            echo "::error::module.prop version is $(sed -n 's/^version=//p' "$work/module.prop")"
+            exit 1
+          }
+          grep -qx "versionCode=${{ steps.ver.outputs.code }}" "$work/module.prop" || {
+            echo "::error::module.prop versionCode is $(sed -n 's/^versionCode=//p' "$work/module.prop")"
+            exit 1
+          }
           # The module stays his, says what it is forked from, and updates from
           # this repository only.
           grep -qx "id=ezzzygisk" "$work/module.prop"

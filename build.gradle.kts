@@ -17,8 +17,11 @@ val moduleId by extra("ezzzygisk")
 val moduleName by extra("Ezzeldine Zygisk")
 // Keep release archives distinguishable from earlier hot-plug builds so
 // root-manager/WebView caches cannot accidentally reuse an older binary.
-val verName by extra("v1.09")
-val verCode by extra(gitCommitCount + 3)
+// The build's version. The release workflow passes it as -PverName/-PverCode;
+// without them a local build gets the module's standing version, which is the
+// one every published build carries until the user says otherwise.
+val verName by extra(providers.gradleProperty("verName").getOrElse("1.0.0"))
+val verCode by extra(providers.gradleProperty("verCode").getOrElse("10000").toInt())
 val commitHash by extra(gitCommitHash)
 val minAPatchVersion by extra(10762)
 val minKsuVersion by extra(10940)
