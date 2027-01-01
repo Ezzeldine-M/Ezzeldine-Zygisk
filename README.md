@@ -6,6 +6,8 @@
 
 **The Zygisk runtime that just works — on every root.**
 
+This is **Ezzeldine Zygisk**, a fork of [OnyxZygisk](https://github.com/OnyxZygisk/OnyxZygisk), maintained by Ezzeldine and updated only from this repository.
+
 A ptrace-powered Zygisk implementation with a built-in WebUI, hot-swappable FN modules, and an advanced DenyList. No kernel module required.
 
 [![Telegram](https://img.shields.io/badge/Telegram-OnyxZygisk-2CA5E0?logo=telegram&logoColor=white)](https://t.me/OnyxZygisk)
